@@ -166,7 +166,8 @@ static int read_all(void)
 
 void test_contacts_run(void)
 {
-    if (!sdcard_present() || sdcard_mount() != ESP_OK)
+    bool present = false;
+    if (sdcard_present(&present) != ESP_OK || !present || sdcard_mount() != ESP_OK)
     {
         ESP_LOGE(TAG, "Contacts: no card or mount failed");
         return;

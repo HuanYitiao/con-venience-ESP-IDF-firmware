@@ -33,7 +33,15 @@ static int read_file(const char *path, char *buf, size_t len)
 // write/read/delete a file, then alternate display and SD access.
 void test_sd_run(bool display_ok)
 {
-    if (!sdcard_present())
+    // Card detect and mount need +3.3V_PERIPH and the SPI bus, which the
+    // display start brings up. Without it a "no card" reading says nothing.
+    if (!display_ok)
+    {
+        ESP_LOGE(TAG, "SD: display/peripheral start failed, skipping");
+        return;
+    }
+    bool present = false;
+    if (sdcard_present(&present) != ESP_OK || !present)
     {
         ESP_LOGW(TAG, "SD: no card");
         return;

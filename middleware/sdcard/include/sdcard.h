@@ -8,9 +8,11 @@
 // normal C file API under this path, e.g. "/sdcard/self_profile/profile.json".
 #define SDCARD_MOUNT_POINT "/sdcard"
 
-// Card detect (MCP GPB0). Only meaningful with +3.3V_PERIPH on: waits up to
+// Card detect (MCP GPB0). Sets *present and returns ESP_OK once the expander
+// answered; an I2C error means the sense could not be read, so "no card" must
+// not be inferred from it. Only meaningful with +3.3V_PERIPH on: waits up to
 // 50 ms for the SD rail, so "no card" takes the full wait.
-bool sdcard_present(void);
+esp_err_t sdcard_present(bool *present);
 
 // Mounts the card, up to 3 tries. Never formats: a card that does not mount
 // is left alone. Needs +3.3V_PERIPH, board_spi_init() and, so the display's
