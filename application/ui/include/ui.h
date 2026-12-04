@@ -28,6 +28,12 @@ typedef void (*ui_key_handler_t)(button_id_t id, button_action_t action);
 // to LVGL's focus instead. Every ui_show_* resets it to NULL.
 void ui_set_key_handler(ui_key_handler_t handler);
 
+// Every button event, before the page's handler or LVGL's focus: for keys
+// that do the same on every page. Returns true if it took the event. Set
+// once, like ui_set_poll; ui_show_* leaves it alone.
+typedef bool (*ui_global_key_handler_t)(button_id_t id, button_action_t action);
+void ui_set_global_key_handler(ui_global_key_handler_t handler);
+
 // ── Pages ────────────────────────────────────────────────
 
 // Home: the own avatar upside down between the battery side bands.

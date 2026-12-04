@@ -83,6 +83,10 @@ static esp_timer_handle_t tick_timer;
 
 static bool home_qr;  // home shows the own first link as a QR code
 
+// Where a long PAIR came from: pairing returns there when it is cancelled,
+// as the old firmware.
+static fsm_state_t pair_back;
+
 // The contact on the profile pages, and where LEFT on its card goes.
 static const contact_t *profile;
 static fsm_state_t      profile_back;
@@ -296,7 +300,6 @@ static void links_back(void)
 static void page_keys(button_id_t id, button_action_t action)
 {
     const bool click = action == BUTTON_CLICK;
-    const bool pair_long = id == BUTTON_PAIR && !click;
     const bool left = id == BUTTON_LEFT && click;
     const bool right = id == BUTTON_RIGHT && click;
 
@@ -308,11 +311,7 @@ static void page_keys(button_id_t id, button_action_t action)
                 ui_menu_rewind();  // the menu opens on its first entry from home
                 enter(FSM_MENU, 0);
             }
-            else if (pair_long)
-            {
-                enter(FSM_PAIRING, 0);
-            }
-            else if (id == BUTTON_PAIR)
+            else if (id == BUTTON_PAIR && click)
             {
                 home_qr = !home_qr && cfg.self->link_count > 0;
                 enter(FSM_HOME, 0);
@@ -352,20 +351,56 @@ static void page_keys(button_id_t id, button_action_t action)
                 enter(FSM_MENU, 0);
             }
             break;
-        case FSM_PAIRING:
-            if (pair_long)  // only waiting can be cancelled, as the old firmware
-            {
-                enter(FSM_HOME, 0);
-            }
-            break;
         case FSM_PEER_CARD:
-            if (pair_long || left)
+            if (left)
             {
                 enter(FSM_HOME, 0);
             }
             break;
         default:
             break;  // connecting, transfer, messages, no SD: no keys
+    }
+}
+
+// Long PAIR, on every page that can pair (the UI's global keys). Pages with
+// focus never see PAIR otherwise, so it cannot live in page_keys.
+static bool pair_keys(button_id_t id, button_action_t action)
+{
+    if (id != BUTTON_PAIR || action != BUTTON_LONG_PRESS)
+    {
+        return false;
+    }
+    switch (state)
+    {
+        case FSM_PAIRING:  // only waiting can be cancelled, as the old firmware
+            enter(pair_back, 0);
+            return true;
+        case FSM_PEER_CARD:
+            enter(FSM_HOME, 0);
+            return true;
+        case FSM_WIFI_SETUP:
+            if (provisioning)
+            {
+                return false;  // first-time setup cannot be left
+            }
+            // Not itself: coming back would start the portal (and a new
+            // password) again.
+            pair_back = FSM_MENU;
+            enter(FSM_PAIRING, 0);
+            return true;
+        case FSM_HOME:
+        case FSM_MENU:
+        case FSM_PROFILE:
+        case FSM_LINKS:
+        case FSM_LINK_QR:
+        case FSM_FRIENDS:
+        case FSM_DELETE_CONFIRM:
+        case FSM_CLOCK:
+            pair_back = state;
+            enter(FSM_PAIRING, 0);
+            return true;
+        default:
+            return false;  // connecting, transfer, messages, no SD
     }
 }
 
@@ -561,6 +596,8 @@ static void on_timeout(void)
             cfg.shutdown(0);
             break;
         case FSM_PAIRING:
+            enter(pair_back, 0);  // back where the long PAIR came from
+            break;
         case FSM_CONNECTING:
         case FSM_PEER_CARD:
             enter(FSM_HOME, 0);
@@ -731,6 +768,8 @@ void fsm_start(const fsm_config_t *config)
         return;
     }
     ui_set_poll(drain_events);
+    ui_set_global_key_handler(pair_keys);
+    pair_back = FSM_HOME;
     state = FSM_HOME;
     provisioning = cfg.sd_ok && cfg.provisioning;
     // Low battery first, as the old firmware: it wins over the SD prompt.

@@ -126,9 +126,9 @@ The `web` files are not in this repository yet; copy them from a card set up for
 | Page | UP / DOWN | RIGHT | LEFT | PAIR |
 |---|---|---|---|---|
 | Home | | Menu | | Click: show a link's QR code. Hold: start pairing |
-| Menus and lists | Move | Open | Back | |
-| Friends list | Move | Open the card. Hold: delete | Back | |
-| Own profile | | Links | Back | |
+| Menus and lists | Move | Open | Back | Hold: start pairing |
+| Friends list | Move | Open the card. Hold: delete | Back | Hold: start pairing |
+| Own profile | | Links | Back | Hold: start pairing |
 | Pairing wait | | | | Hold: cancel |
 | A friend's card | | | Back | Hold: back |
 

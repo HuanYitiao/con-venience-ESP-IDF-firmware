@@ -40,6 +40,8 @@ static TaskHandle_t  ui_task;
 static ui_poll_t     poll_cb;
 // The current page's key handler, or NULL for LVGL focus. LVGL task only.
 static ui_key_handler_t key_handler;
+// Keys that work on every page, before the page's own. LVGL task only.
+static ui_global_key_handler_t global_key_handler;
 // Keys for the LVGL keypad, LVGL task only.
 static uint32_t lv_keys[UI_LV_KEYS_LEN];
 static size_t   lv_keys_head, lv_keys_count;
@@ -192,12 +194,22 @@ void ui_set_key_handler(ui_key_handler_t handler)
     key_handler = handler;
 }
 
-// In the LVGL task: to the page's handler, or to LVGL's focus.
+void ui_set_global_key_handler(ui_global_key_handler_t handler)
+{
+    global_key_handler = handler;
+}
+
+// In the LVGL task: to the global keys, then to the page's handler, or to
+// LVGL's focus.
 static void dispatch_buttons(void)
 {
     button_event_t ev;
     while (xQueueReceive(button_queue, &ev, 0) == pdTRUE)
     {
+        if (global_key_handler && global_key_handler(ev.id, ev.action))
+        {
+            continue;
+        }
         if (key_handler)
         {
             key_handler(ev.id, ev.action);
