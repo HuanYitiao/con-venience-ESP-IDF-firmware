@@ -13,6 +13,15 @@
 
 static void (*links_open)(int index);
 static void (*links_back)(void);
+static void (*links_focus)(int index);
+
+static void on_link_focus(lv_event_t *e)
+{
+    if (links_focus)
+    {
+        links_focus((int)(intptr_t)lv_event_get_user_data(e));
+    }
+}
 
 static void on_link_key(lv_event_t *e)
 {
@@ -36,10 +45,12 @@ static void no_links_keys(button_id_t id, button_action_t action)
 }
 
 // Full width and no avatar beside it, so rows invert, as in the menu.
-void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void (*back)(void))
+void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void (*back)(void),
+                   void (*on_focus)(int index))
 {
     links_open = open;
     links_back = back;
+    links_focus = on_focus;
     lv_obj_t *scr = ui_screen_create();
 
     if (c->link_count == 0)
@@ -65,6 +76,7 @@ void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void 
     {
         lv_obj_t *row = ui_inverted_row(list, UI_SCREEN_W, c->links[i].platform);
         lv_obj_add_event_cb(row, on_link_key, LV_EVENT_KEY, (void *)(intptr_t)i);
+        lv_obj_add_event_cb(row, on_link_focus, LV_EVENT_FOCUSED, (void *)(intptr_t)i);
         if (i == focus)
         {
             start = row;
