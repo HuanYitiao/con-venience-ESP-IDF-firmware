@@ -56,10 +56,12 @@ static lv_obj_t                *highlights[PAGE_COUNT];  // one per page, its la
 static bool                     auto_sleep_on;
 
 // Where the menu was left: the page path and the focused entry on each
-// level, so it reopens there after a visit to the card, clock, ...
+// level, so it reopens there after a visit to the card, clock, pairing ...
+// The entry is kept on every move, as pairing leaves from any entry.
 static page_id_t path[DEPTH_MAX];
 static int       focus_index[DEPTH_MAX];
-static int       depth;  // 0: main page
+static int       depth;     // 0: main page
+static bool      building;  // ui_show_menu until the remembered entry is focused
 
 void ui_menu_rewind(void)
 {
@@ -150,7 +152,14 @@ static void place_highlight(lv_obj_t *entry, bool slide)
 
 static void on_focus(lv_event_t *e)
 {
-    place_highlight(lv_event_get_target(e), true);
+    lv_obj_t *entry = lv_event_get_target(e);
+    place_highlight(entry, true);
+    // While the menu is built, the keypad group focuses its first entry
+    // before show_depth focuses the remembered one: not a move to keep.
+    if (!building && lv_obj_get_parent(entry) == pages[path[depth]])
+    {
+        focus_index[depth] = index_of(entry);
+    }
 }
 
 static void add_highlight(page_id_t page)
@@ -357,6 +366,7 @@ void ui_show_menu(const ui_menu_actions_t *a, uint16_t battery_mv, bool auto_sle
 {
     actions = a;
     auto_sleep_on = auto_sleep;
+    building = true;
     // The last menu's highlights are on the old screen: an entry focused
     // while this one is built must not move them.
     for (int i = 0; i < PAGE_COUNT; i++)
@@ -435,5 +445,6 @@ void ui_show_menu(const ui_menu_actions_t *a, uint16_t battery_mv, bool auto_sle
     }
     ui_screen_show(scr);
     show_depth();
+    building = false;
     ESP_LOGI(TAG, "Menu, depth %d", depth);
 }

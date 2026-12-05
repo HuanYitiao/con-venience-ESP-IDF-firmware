@@ -268,10 +268,17 @@ static void back_to_menu(void)
     enter(FSM_MENU, 0);
 }
 
+// Kept on every move, so the list reopens there after pairing.
+static void friend_focused(int index)
+{
+    friend_focus = index;
+}
+
 static const ui_friend_actions_t friend_actions = {
     .open = friend_open,
     .remove = friend_remove,
     .back = back_to_menu,
+    .focus = friend_focused,
 };
 
 static void delete_cancel(void)
@@ -293,6 +300,12 @@ static void link_open(int index)
 static void links_back(void)
 {
     enter(FSM_PROFILE, 0);
+}
+
+// As friend_focused.
+static void link_focused(int index)
+{
+    link_focus = index;
 }
 
 // ── Buttons on pages without focus (LVGL task) ───────────
@@ -469,7 +482,7 @@ static void enter(fsm_state_t next, int arg)
             ui_show_contact_card(profile);
             break;
         case FSM_LINKS:
-            ui_show_links(profile, link_focus, link_open, links_back);
+            ui_show_links(profile, link_focus, link_open, links_back, link_focused);
             return;
         case FSM_LINK_QR:
             ui_show_qr(profile->links[link_focus].url);

@@ -48,7 +48,12 @@ static void show_avatar(int index)
 
 static void on_focus(lv_event_t *e)
 {
-    show_avatar((int)(intptr_t)lv_event_get_user_data(e));
+    int index = (int)(intptr_t)lv_event_get_user_data(e);
+    show_avatar(index);
+    if (actions->focus)
+    {
+        actions->focus(index);
+    }
 }
 
 static void on_key(lv_event_t *e)

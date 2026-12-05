@@ -51,6 +51,9 @@ typedef struct
     void (*open)(int index);    // RIGHT
     void (*remove)(int index);  // RIGHT long press
     void (*back)(void);         // LEFT
+    // The focused friend, on every move: a page that interrupts the list
+    // (pairing) can bring it back there.
+    void (*focus)(int index);
 } ui_friend_actions_t;
 
 // Friend list: names on the right, the focused friend's avatar on the left.
@@ -59,8 +62,10 @@ void ui_show_friend_list(const char *const *names, int count, int focus, ui_frie
                          const ui_friend_actions_t *actions);
 
 // A contact's links by platform, full width. Starts on link focus; RIGHT
-// calls open, LEFT back. Without links: "No links".
-void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void (*back)(void));
+// calls open, LEFT back, and every move on_focus (as the friend list's
+// focus). Without links: "No links".
+void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void (*back)(void),
+                   void (*on_focus)(int index));
 
 // A QR code in the middle, between the full side bands: a link, or the own
 // first link on the home page (PAIR click), as the old firmware.
