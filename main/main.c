@@ -207,21 +207,32 @@ static void power_start(void)
     }
 }
 
-// Without a card the UI only shows the "No SD Card" page.
-static void storage_start(void)
+// Without a card the UI only shows the "No SD Card" page. Returns what the
+// card detect saw: the supervisor needs it so a card that was already in but
+// did not mount is not mistaken for an insert.
+static bool storage_start(void)
 {
-    if (!sdcard_present())
+    bool      present = false;
+    esp_err_t sense = sdcard_present(&present);
+    if (sense != ESP_OK)
+    {
+        // "No card" from a failed read is not trustworthy: let the mount decide.
+        ESP_LOGW(TAG, "SD sense failed: %s", esp_err_to_name(sense));
+        present = false;
+    }
+    else if (!present)
     {
         ESP_LOGW(TAG, "No SD card");
-        return;
+        return false;
     }
     esp_err_t err = sdcard_mount();
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "SD mount failed: %s", esp_err_to_name(err));
-        return;
+        return present;
     }
     ESP_LOGI(TAG, "SD card mounted");
+    return present;
 }
 
 // Boot order matters; see README, "Boot order". No ESP_ERROR_CHECK on this
@@ -270,7 +281,8 @@ void app_main(void)
 #else
     if (display_ok)
     {
-        storage_start();  // after the display: its CS must be high before SD traffic
+        bool card_present =
+            storage_start();  // after the display: its CS must be high before SD traffic
         err = ui_init();
         if (err == ESP_OK)
         {
@@ -307,7 +319,7 @@ void app_main(void)
             };
             fsm_start(&config);
             app_confirm();
-            supervisor_start();
+            supervisor_start(card_present);
             ui_run();
         }
         ESP_LOGE(TAG, "UI init failed: %s", esp_err_to_name(err));

@@ -106,24 +106,28 @@ static void check_battery(bool usb)
 
 // "No SD Card": a card going in (an edge, so a card that does not mount
 // cannot loop) reboots into the normal boot path, as the old firmware.
+// Seeded from the boot's own reading, so a card that was already in the slot
+// never counts as an insert.
+static bool was_present;
+
 static void check_card(void)
 {
-    static bool was_present = true;  // the boot found none: the first poll sets it
-    static bool first = true;
     if (fsm_state() != FSM_NO_SD)
     {
-        first = true;
         return;
     }
-    bool present = sdcard_present();
-    if (present && !was_present && !first)
+    bool present = false;
+    if (sdcard_present(&present) != ESP_OK)
+    {
+        return;  // sense unreadable: keep the last state, try again next poll
+    }
+    if (present && !was_present)
     {
         ESP_LOGI(TAG, "Card inserted, rebooting");
         vTaskDelay(pdMS_TO_TICKS(SD_SETTLE_MS));
         esp_restart();
     }
     was_present = present;
-    first = false;
 }
 
 static void supervisor_task(void *arg)
@@ -144,8 +148,9 @@ static void supervisor_task(void *arg)
     }
 }
 
-void supervisor_start(void)
+void supervisor_start(bool card_present)
 {
+    was_present = card_present;
     supervisor_activity();
     if (xTaskCreate(supervisor_task, "supervisor", TASK_STACK, NULL, TASK_PRIO, NULL) != pdPASS)
     {

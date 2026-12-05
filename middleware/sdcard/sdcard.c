@@ -24,20 +24,40 @@ static const char *TAG = "sdcard";
 
 static sdmmc_card_t *card;
 
-bool sdcard_present(void)
+esp_err_t sdcard_present(bool *present)
 {
-    // A card shows up as soon as the rail is up; only "no card" waits the full timeout.
+    if (!present)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *present = false;
+
+    // A card shows up as soon as the rail is up; only "no card" waits the full
+    // timeout. One good read settles it; an unreadable sense is reported, not
+    // turned into "no card".
+    esp_err_t  last_err = ESP_FAIL;
+    bool       answered = false;
     TickType_t t0 = xTaskGetTickCount();
     do
     {
-        uint8_t gpiob = 0;
-        if (mcp23017_read_reg(MCP_GPIOB, &gpiob) == ESP_OK && ((gpiob >> PIN_MCP_SD_SENSE) & 1))
+        uint8_t   gpiob = 0;
+        esp_err_t err = mcp23017_read_reg(MCP_GPIOB, &gpiob);
+        if (err == ESP_OK)
         {
-            return true;
+            answered = true;
+            if ((gpiob >> PIN_MCP_SD_SENSE) & 1)
+            {
+                *present = true;
+                return ESP_OK;
+            }
+        }
+        else
+        {
+            last_err = err;
         }
         vTaskDelay(1);
     } while (xTaskGetTickCount() - t0 < pdMS_TO_TICKS(SDCARD_SENSE_TIMEOUT_MS));
-    return false;
+    return answered ? ESP_OK : last_err;
 }
 
 esp_err_t sdcard_mount(void)
@@ -76,7 +96,10 @@ esp_err_t sdcard_mount(void)
         }
         card = NULL;
         ESP_LOGW(TAG, "Mount try %d failed: %s", i + 1, esp_err_to_name(err));
-        vTaskDelay(pdMS_TO_TICKS(SDCARD_RETRY_DELAY_MS));
+        if (i + 1 < SDCARD_MOUNT_TRIES)
+        {
+            vTaskDelay(pdMS_TO_TICKS(SDCARD_RETRY_DELAY_MS));
+        }
     }
     if (err != ESP_OK)
     {
