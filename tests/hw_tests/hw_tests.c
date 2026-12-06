@@ -21,6 +21,8 @@ void hw_test_run(bool display_ok)
     test_wifi_run();
 #elif HW_TEST == HW_TEST_CONTACTS
     test_contacts_run();
+#elif HW_TEST == HW_TEST_MUSIC
+    test_music_run(display_ok);
 #endif
     (void)display_ok;
 }
@@ -31,6 +33,8 @@ void hw_test_on_button(button_id_t id, button_action_t action)
     test_display_on_button(id, action);
 #elif HW_TEST == HW_TEST_WIFI
     test_wifi_on_button(id, action);
+#elif HW_TEST == HW_TEST_MUSIC
+    test_music_on_button(id, action);
 #endif
     (void)id;
     (void)action;
