@@ -32,6 +32,10 @@
 // then save, replace, interrupted save, bad packages, delete and archive on
 // a test friend. Leaves the card as it was.
 #define HW_TEST_CONTACTS 8
+// Experiment: plays every .mp3 in the SD card root (8 to 48 kHz, mono or
+// stereo; stereo is mixed down), decoded by esp_audio_codec. UP/DOWN volume,
+// PAIR or RIGHT next file. Logs bitrate, card and decoder load, underruns.
+#define HW_TEST_MUSIC 9
 
 #define HW_TEST HW_TEST_NONE
 

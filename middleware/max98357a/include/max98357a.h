@@ -5,7 +5,8 @@
 
 #include "esp_err.h"
 
-// MAX98357A on I2S, mono, 16 bit. Tones only, generated on the fly.
+// MAX98357A on I2S, mono, 16 bit. Tones generated on the fly, or raw PCM
+// from the caller (pcm_*).
 
 typedef enum
 {
@@ -34,3 +35,13 @@ void max98357a_set_waveform(max98357a_waveform_t wave);
 // Plays the notes with gap_ms of silence after each. Switches the amp on
 // and off around them. Blocks until the last note has left the speaker.
 esp_err_t max98357a_play(const max98357a_note_t *notes, size_t count, uint32_t gap_ms);
+
+// Raw PCM: mono, signed 16 bit. pcm_begin switches the I2S clock to
+// sample_rate_hz (8000 to 48000, else ESP_ERR_NOT_SUPPORTED) and the amp on.
+// pcm_write blocks until the samples are in the DMA buffers; write faster than
+// they play out (~32 ms of buffer) or the gap is heard as silence. pcm_end
+// lets the last samples play, switches the amp off and goes back to the tone
+// rate. No tones in between: play returns ESP_ERR_INVALID_STATE.
+esp_err_t max98357a_pcm_begin(uint32_t sample_rate_hz);
+esp_err_t max98357a_pcm_write(const int16_t *samples, size_t count);
+esp_err_t max98357a_pcm_end(void);

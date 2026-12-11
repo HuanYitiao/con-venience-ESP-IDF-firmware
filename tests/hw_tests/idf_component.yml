@@ -2,3 +2,5 @@
 dependencies:
   # Only the sleep test uses the DevKit's RGB LED.
   espressif/led_strip: ^3.0.0
+  # Only the music test decodes MP3.
+  espressif/esp_audio_codec: ^2.6.2
