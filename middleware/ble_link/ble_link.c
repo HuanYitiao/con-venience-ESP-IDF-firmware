@@ -1,7 +1,9 @@
 #include "ble_link.h"
 
+#include <stdio.h>
 #include <string.h>
 
+#include "ble_link_priv.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -34,7 +36,8 @@ static const char *TAG = "ble_link";
 #define DATA_LEN_OCTETS 251
 #define DATA_LEN_TIME_US 2120
 
-#define CLIENT_TASK_STACK 4096
+#define CLIENT_TASK_STACK 6144  // the file phase reads and writes the card
+#define FILE_TASK_STACK 6144
 #define CLIENT_TASK_PRIO 5
 
 // 128-bit UUIDs, bytes least significant first.
@@ -57,12 +60,24 @@ static portMUX_TYPE      finish_mux = portMUX_INITIALIZER_UNLOCKED;
 // by the host task (server) or the client task (client), never both.
 static volatile bool      busy;
 static volatile bool      finished;
-static volatile bool      stop_requested;
+volatile bool             ble_link_stop_requested;
 static volatile bool      connected;
-static volatile uint16_t  conn_handle = BLE_HS_CONN_HANDLE_NONE;
+volatile uint16_t         ble_link_conn = BLE_HS_CONN_HANDLE_NONE;
 static ble_link_role_t    role;
 static ble_link_done_cb_t done_cb;
 static ble_addr_t         peer_addr;
+
+// Files after the profiles (ble_link_set_files). files_on is taken at
+// ble_link_start(); profile_reported once cb has the peer's profile, after
+// which the end of the link reports the files instead.
+static ble_link_files_cb_t     files_cb;
+static char                    files_send[64];
+static char                    files_recv[64];
+static uint32_t                files_max;
+static bool                    files_ready;  // ble_file_init() done
+static bool                    files_on;
+static volatile bool           profile_reported;
+static ble_link_files_result_t files_result;
 
 static uint8_t  tx_buf[BLE_LINK_MAX_LEN];
 static size_t   tx_len;
@@ -149,15 +164,61 @@ static void finish(bool success)
 
     ble_gap_adv_stop();
     connected = false;
-    ESP_LOGI(TAG, "%s, received %u bytes", success ? "Done" : "Failed", (unsigned)rx_len);
-    if (!stop_requested && done_cb)
+    if (files_on)
     {
-        done_cb(success, rx_buf, rx_len);
+        ble_file_release();
+    }
+    if (ble_link_stop_requested)
+    {
+        ESP_LOGI(TAG, "Stopped");
+    }
+    else if (!profile_reported)
+    {
+        ESP_LOGI(TAG, "%s, received %u bytes", success ? "Done" : "Failed", (unsigned)rx_len);
+        if (done_cb)
+        {
+            done_cb(success, rx_buf, rx_len);
+        }
+        if (success && files_cb)
+        {
+            files_cb(&files_result);  // the link ended before the files: none
+        }
+    }
+    else if (files_cb)
+    {
+        files_cb(&files_result);
     }
     busy = false;
 }
 
+// The peer's profile is complete and the link stays up for the files.
+static void report_profile(void)
+{
+    profile_reported = true;
+    ESP_LOGI(TAG, "Profile received, %u bytes; files next", (unsigned)rx_len);
+    if (!ble_link_stop_requested && done_cb)
+    {
+        done_cb(true, rx_buf, rx_len);
+    }
+}
+
 // ── Server ───────────────────────────────────────────────
+
+// The file phase, then the end of the link.
+static void server_file_task(void *arg)
+{
+    ble_file_run(false, &files_result);
+    if (connected)
+    {
+        ble_gap_terminate(ble_link_conn, BLE_ERR_REM_USER_CONN_TERM);
+        for (int i = 0; i < 20 && connected; i++)
+        {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+    }
+    finish(true);
+    vTaskDelete(NULL);
+}
 
 // Phase 1 progress is approximated by the chunk the client asked for (that
 // many are already read), phase 2 by the chunks received. Never overshoots.
@@ -203,12 +264,26 @@ static int server_write(const uint8_t *buf, uint16_t len)
         return BLE_ATT_ERR_UNLIKELY;
     }
     server_update_progress();
+    // The client reads all of ours before it writes, so its last chunk ends
+    // the profiles. An old client disconnects now, a new one opens the
+    // channel (it may come before the file task runs: ble_link_file.c
+    // takes it either way).
+    if (files_on && rx_complete() && !profile_reported)
+    {
+        report_profile();
+        if (xTaskCreate(server_file_task, "ble_file", FILE_TASK_STACK, NULL, CLIENT_TASK_PRIO, NULL)
+            != pdPASS)
+        {
+            ESP_LOGE(TAG, "Server: no file task");
+            ble_gap_terminate(ble_link_conn, BLE_ERR_REM_USER_CONN_TERM);
+        }
+    }
     return 0;
 }
 
 static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    if (!busy || role != BLE_LINK_SERVER || conn != conn_handle)
+    if (!busy || role != BLE_LINK_SERVER || conn != ble_link_conn)
     {
         return BLE_ATT_ERR_UNLIKELY;
     }
@@ -302,7 +377,7 @@ static void server_on_connect(uint16_t conn)
         ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
         return;
     }
-    conn_handle = conn;
+    ble_link_conn = conn;
     connected = true;
     ESP_LOGI(TAG, "Server: peer connected");
 }
@@ -396,9 +471,9 @@ static int on_read(uint16_t conn, const struct ble_gatt_error *error, struct ble
 static int client_write(const uint8_t *data, uint16_t len)
 {
     int rc;
-    if (len <= ble_att_mtu(conn_handle) - 3)
+    if (len <= ble_att_mtu(ble_link_conn) - 3)
     {
-        rc = ble_gattc_write_flat(conn_handle, peer_rx_handle, data, len, on_write, NULL);
+        rc = ble_gattc_write_flat(ble_link_conn, peer_rx_handle, data, len, on_write, NULL);
     }
     else
     {
@@ -407,7 +482,7 @@ static int client_write(const uint8_t *data, uint16_t len)
         {
             return BLE_HS_ENOMEM;
         }
-        rc = ble_gattc_write_long(conn_handle, peer_rx_handle, 0, om, on_write, NULL);
+        rc = ble_gattc_write_long(ble_link_conn, peer_rx_handle, 0, om, on_write, NULL);
     }
     return rc != 0 ? rc : wait_op();
 }
@@ -415,7 +490,7 @@ static int client_write(const uint8_t *data, uint16_t len)
 static int client_read(void)
 {
     read_len = 0;
-    int rc = ble_gattc_read_long(conn_handle, peer_tx_handle, 0, on_read, NULL);
+    int rc = ble_gattc_read_long(ble_link_conn, peer_tx_handle, 0, on_read, NULL);
     return rc != 0 ? rc : wait_op();
 }
 
@@ -439,23 +514,23 @@ static bool client_connect(void)
         return false;
     }
 
-    ble_gap_set_data_len(conn_handle, DATA_LEN_OCTETS, DATA_LEN_TIME_US);
-    rc = ble_gattc_exchange_mtu(conn_handle, on_mtu, NULL);
+    ble_gap_set_data_len(ble_link_conn, DATA_LEN_OCTETS, DATA_LEN_TIME_US);
+    rc = ble_gattc_exchange_mtu(ble_link_conn, on_mtu, NULL);
     if (rc == 0)
     {
         rc = wait_op();
     }
-    ESP_LOGI(TAG, "Client: connected, MTU %u", ble_att_mtu(conn_handle));
+    ESP_LOGI(TAG, "Client: connected, MTU %u", ble_att_mtu(ble_link_conn));
 
     svc_start = svc_end = peer_tx_handle = peer_rx_handle = 0;
-    rc = ble_gattc_disc_svc_by_uuid(conn_handle, &svc_uuid.u, on_svc, NULL);
+    rc = ble_gattc_disc_svc_by_uuid(ble_link_conn, &svc_uuid.u, on_svc, NULL);
     if (rc == 0)
     {
         rc = wait_op();
     }
     if (rc == 0)
     {
-        rc = ble_gattc_disc_all_chrs(conn_handle, svc_start, svc_end, on_chr, NULL);
+        rc = ble_gattc_disc_all_chrs(ble_link_conn, svc_start, svc_end, on_chr, NULL);
     }
     if (rc == 0)
     {
@@ -475,7 +550,7 @@ static bool client_receive(uint16_t tx_total)
     uint16_t i = 0;
     uint16_t total = 1;
     int      retries = 0;
-    while (i < total && connected && !stop_requested)
+    while (i < total && connected && !ble_link_stop_requested)
     {
         uint8_t req[3] = {REQ_MAGIC};
         put_be16(req + 1, i);
@@ -509,7 +584,7 @@ static bool client_receive(uint16_t tx_total)
 
 static bool client_send(uint16_t tx_total)
 {
-    for (uint16_t j = 0; j < tx_total && connected && !stop_requested; j++)
+    for (uint16_t j = 0; j < tx_total && connected && !ble_link_stop_requested; j++)
     {
         uint8_t pkt[CHUNK_PKT];
         size_t  n = build_chunk(j, pkt);
@@ -543,11 +618,16 @@ static void client_task(void *arg)
         // server judges its own side.
         bool sent = client_send(tx_total);
         ESP_LOGI(TAG, "Client: %s", sent ? "sent ours" : "sending ours failed");
+        if (files_on && received && connected && !ble_link_stop_requested)
+        {
+            report_profile();
+            ble_file_run(true, &files_result);
+        }
     }
 
     if (connected)
     {
-        ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        ble_gap_terminate(ble_link_conn, BLE_ERR_REM_USER_CONN_TERM);
         xSemaphoreTake(op_done, pdMS_TO_TICKS(OP_TIMEOUT_MS));  // disconnect event
     }
     // Success is about the peer's data, as in the old firmware.
@@ -568,7 +648,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                 {
                     server_on_connect(event->connect.conn_handle);
                 }
-                else if (busy && !stop_requested)
+                else if (busy && !ble_link_stop_requested)
                 {
                     start_advertising();
                 }
@@ -577,7 +657,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             {
                 if (event->connect.status == 0)
                 {
-                    conn_handle = event->connect.conn_handle;
+                    ble_link_conn = event->connect.conn_handle;
                     connected = true;
                 }
                 op_finish(event->connect.status);
@@ -585,10 +665,10 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             return 0;
 
         case BLE_GAP_EVENT_DISCONNECT:
-            if (event->disconnect.conn.conn_handle != conn_handle)
+            if (event->disconnect.conn.conn_handle != ble_link_conn)
             {
                 // A dropped stranger: keep waiting for the peer.
-                if (role == BLE_LINK_SERVER && busy && !stop_requested)
+                if (role == BLE_LINK_SERVER && busy && !ble_link_stop_requested)
                 {
                     start_advertising();
                 }
@@ -596,10 +676,17 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             }
             ESP_LOGI(TAG, "Disconnected, reason 0x%x", event->disconnect.reason);
             connected = false;
-            conn_handle = BLE_HS_CONN_HANDLE_NONE;
+            ble_link_conn = BLE_HS_CONN_HANDLE_NONE;
+            if (files_on)
+            {
+                ble_file_on_disconnect();
+            }
             if (role == BLE_LINK_SERVER)
             {
-                finish(rx_complete());
+                if (!profile_reported)
+                {
+                    finish(rx_complete());  // else the file task ends it
+                }
             }
             else
             {
@@ -738,9 +825,19 @@ esp_err_t ble_link_start(const uint8_t peer[6], uint8_t peer_type, ble_link_role
     prog_total = 0;
     prog_state = BLE_LINK_PROG_CONNECTING;
     connected = false;
-    conn_handle = BLE_HS_CONN_HANDLE_NONE;
-    stop_requested = false;
+    ble_link_conn = BLE_HS_CONN_HANDLE_NONE;
+    ble_link_stop_requested = false;
     finished = false;
+    files_on = files_cb != NULL;
+    profile_reported = false;
+    memset(&files_result, 0, sizeof(files_result));
+    if (files_on)
+    {
+        if (!ble_file_reset(files_send, files_recv, files_max))
+        {
+            files_on = false;  // the profiles only; files_cb still says none
+        }
+    }
     xSemaphoreTake(op_done, 0);  // drop a stale completion
     busy = true;
 
@@ -774,7 +871,7 @@ void ble_link_stop(void)
     {
         return;
     }
-    stop_requested = true;
+    ble_link_stop_requested = true;
     ble_gap_adv_stop();
     if (role == BLE_LINK_CLIENT)
     {
@@ -782,7 +879,7 @@ void ble_link_stop(void)
     }
     if (connected)
     {
-        ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        ble_gap_terminate(ble_link_conn, BLE_ERR_REM_USER_CONN_TERM);
     }
 
     TickType_t t0 = xTaskGetTickCount();
@@ -818,4 +915,40 @@ ble_link_prog_t ble_link_progress(uint16_t *done, uint16_t *total)
         *total = prog_total;
     }
     return prog_state;
+}
+
+esp_err_t ble_link_set_files(const char *send_path, const char *recv_path, uint32_t recv_max,
+                             ble_link_files_cb_t cb)
+{
+    if (!synced || busy)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if ((send_path && strlen(send_path) >= sizeof(files_send))
+        || (recv_path && strlen(recv_path) >= sizeof(files_recv)))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    // On first use: the L2CAP server takes one of the few CoC slots, which
+    // the file test needs for its own (it never sets files).
+    if (cb && !files_ready)
+    {
+        int rc = ble_file_init();
+        if (rc != 0)
+        {
+            ESP_LOGE(TAG, "File channel setup failed: %d", rc);
+            return ESP_FAIL;
+        }
+        files_ready = true;
+    }
+    snprintf(files_send, sizeof(files_send), "%s", send_path ? send_path : "");
+    snprintf(files_recv, sizeof(files_recv), "%s", recv_path ? recv_path : "");
+    files_max = recv_max;
+    files_cb = cb;
+    return ESP_OK;
+}
+
+bool ble_link_files_progress(uint32_t *sent, uint32_t *received)
+{
+    return ble_file_progress(sent, received);
 }
