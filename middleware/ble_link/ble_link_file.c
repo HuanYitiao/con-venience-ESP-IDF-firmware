@@ -535,22 +535,8 @@ void ble_file_run(bool client, ble_link_files_result_t *result)
         ESP_LOGE(TAG, "Files: no memory");
         return;
     }
-    // Files go fast at 2M PHY and a short interval (see test_ble_file.c).
-    struct ble_gap_upd_params params = {
-        .itvl_min = 6,
-        .itvl_max = 12,
-        .latency = 0,
-        .supervision_timeout = 400,
-        .min_ce_len = 0x0010,
-        .max_ce_len = 0x0300,
-    };
-    if (client)
-    {
-        ble_gap_update_params(ble_link_conn, &params);
-    }
-    ble_gap_set_prefered_le_phy(ble_link_conn, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK,
-                                BLE_GAP_LE_PHY_CODED_ANY);
-
+    // The link is already on 2M PHY and a short interval (ble_link.c),
+    // which the files need too (see test_ble_file.c).
     int64_t t0 = esp_timer_get_time();
     if (open_channel(client))
     {

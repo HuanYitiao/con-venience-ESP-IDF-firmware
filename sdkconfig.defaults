@@ -57,3 +57,8 @@ CONFIG_LV_USE_QRCODE=y
 CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=1
 CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE=255
 CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=80
+
+# NimBLE logs only warnings: at INFO it prints a line per GATT operation,
+# and at 115200 baud each line takes several ms, as long as a connection
+# interval of the profile exchange.
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
