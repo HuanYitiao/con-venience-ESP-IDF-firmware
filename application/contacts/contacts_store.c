@@ -588,6 +588,56 @@ esp_err_t contacts_save_self(const char *json, size_t json_len, const uint8_t *a
     return err;
 }
 
+// ── A friend's song from BLE ─────────────────────────────
+
+esp_err_t contacts_install_friend_song(const char *uuid, const char *tmp_path, uint32_t size,
+                                       uint32_t crc)
+{
+    char dir[PATH_LEN], json_path[PATH_LEN], song[PATH_LEN];
+    char id[CONTACT_UUID_LEN];
+    if (!contacts_uuid_normalize(uuid, id) || !make_path(dir, "%s/%s", FRIENDS_DIR, id)
+        || !make_path(json_path, "%s/profile.json", dir) || !make_path(song, "%s/" SONG_FILE, dir))
+    {
+        remove(tmp_path);
+        return ESP_ERR_INVALID_ARG;
+    }
+    static char      json[PROFILE_JSON_MAX + 1];
+    static contact_t c;  // 4.8 KB: not on the stack
+    memset(&c, 0, sizeof(c));
+    if (contacts_read_text(json_path, json, sizeof(json)) < 0
+        || contacts_parse_profile(json, &c) != ESP_OK || !c.song.size)
+    {
+        ESP_LOGW(TAG, "Song for %s: no such friend, or no song in its profile", id);
+        remove(tmp_path);
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (c.song.size != size || c.song.crc32 != crc)
+    {
+        ESP_LOGW(TAG, "Song for %s: got %lu bytes crc32 %08lx, profile says %lu, %08lx", id,
+                 (unsigned long)size, (unsigned long)crc, (unsigned long)c.song.size,
+                 (unsigned long)c.song.crc32);
+        remove(tmp_path);
+        return ESP_ERR_INVALID_CRC;
+    }
+    // FAT renames do not replace: the old song goes first. A reset in
+    // between loses the song (the next exchange sends it again), never the
+    // friend.
+    if (unlink(song) != 0 && errno != ENOENT)
+    {
+        ESP_LOGE(TAG, "Remove %s failed (errno %d)", song, errno);
+        remove(tmp_path);
+        return ESP_FAIL;
+    }
+    if (rename(tmp_path, song) != 0)
+    {
+        ESP_LOGE(TAG, "Move the song to %s failed (errno %d)", song, errno);
+        remove(tmp_path);
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "Song of %s saved, %lu bytes", id, (unsigned long)size);
+    return ESP_OK;
+}
+
 // ── Own song ─────────────────────────────────────────────
 
 // crc32 of a whole file, which must be size bytes long.

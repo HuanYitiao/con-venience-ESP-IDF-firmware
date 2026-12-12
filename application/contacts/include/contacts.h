@@ -87,6 +87,18 @@ bool contacts_song_path(const contact_t *c, bool self, char out[CONTACTS_PATH_MA
 // The name to show for c's song: its title, else c's name.
 const char *contacts_song_title(const contact_t *c);
 
+// Where a friend's song is received over BLE, before it is checked and
+// moved into the friend's directory.
+#define CONTACTS_SONG_RX_TMP "/sdcard/song_rx.tmp"
+
+// A song received for friend uuid, in tmp_path: becomes the friend's
+// song.mp3 if size and crc32 are what the friend's saved profile gives
+// (an earlier song is replaced). Else tmp_path is removed and
+// ESP_ERR_INVALID_CRC returned (ESP_ERR_NOT_FOUND: no such friend, or no
+// song in its profile).
+esp_err_t contacts_install_friend_song(const char *uuid, const char *tmp_path, uint32_t size,
+                                       uint32_t crc);
+
 // Makes our profile.json describe the song.mp3 next to it, so a song copied
 // there (by hand, or later by the portal) needs nothing else: adds or
 // updates "song" when the file is new or its size changed (reads the whole
@@ -155,6 +167,10 @@ esp_err_t contacts_pack_self(uint8_t *out, size_t size, size_t *len);
 // Checks a peer's package and saves it as a friend, replacing an earlier
 // copy of the same uuid. uuid (may be NULL) gets the peer's.
 esp_err_t contacts_unpack_friend(const uint8_t *data, size_t len, char uuid[CONTACT_UUID_LEN]);
+
+// The song a package describes, without saving anything; size 0 if none or
+// the package does not parse.
+void contacts_package_song(const uint8_t *data, size_t len, contact_song_t *out);
 
 // ── Without a card ───────────────────────────────────────
 
