@@ -4,5 +4,5 @@ idf_component_register(SRCS "hw_tests.c" "test_sleep.c" "test_display.c" "test_s
                             "test_contacts.c" "test_music.c" "test_ble_file.c"
                        INCLUDE_DIRS "include"
                        REQUIRES button
-                       PRIV_REQUIRES board power st75256 sdcard max98357a acom ble_link wifi_ap contacts mcp23017 bt
+                       PRIV_REQUIRES board power st75256 sdcard max98357a acom ble_link wifi_ap contacts mcp23017 bt player
                                      esp_hw_support esp_timer)
