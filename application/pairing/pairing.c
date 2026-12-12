@@ -283,6 +283,17 @@ void pairing_stop(void)
     ESP_LOGI(TAG, "Stopped");
 }
 
+esp_err_t pairing_ble_off(void)
+{
+    pairing_stop();
+    return ble_link_off();
+}
+
+esp_err_t pairing_ble_on(void)
+{
+    return ble_link_on();
+}
+
 int pairing_save(void)
 {
     xSemaphoreTake(lock, portMAX_DELAY);

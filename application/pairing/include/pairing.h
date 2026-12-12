@@ -37,6 +37,11 @@ esp_err_t pairing_start(const char *own_song, pairing_cb_t cb);
 // Ends whatever runs, without further events. Not from inside cb.
 void pairing_stop(void);
 
+// BLE off (after pairing_stop()) for the memory it holds, and on again.
+// pairing_start() fails while off.
+esp_err_t pairing_ble_off(void);
+esp_err_t pairing_ble_on(void);
+
 // After PAIRING_EV_DONE with 1: saves the peer as a friend. From the task
 // that owns the SD card. Returns the friend's index in the new list, -1 if
 // the profile is malformed or does not save.

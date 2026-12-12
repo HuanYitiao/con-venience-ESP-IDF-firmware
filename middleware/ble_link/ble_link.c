@@ -65,6 +65,7 @@ static uint16_t rx_handle;
 static uint8_t  own_addr_type;
 
 static SemaphoreHandle_t synced;
+static bool              host_up;  // NimBLE and the controller run (ble_link_off)
 static SemaphoreHandle_t op_done;  // client: one GATT/GAP step finished
 static portMUX_TYPE      finish_mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -800,19 +801,9 @@ static void host_task(void *param)
     nimble_port_freertos_deinit();
 }
 
-esp_err_t ble_link_init(void)
+// The controller and the host, with our service; blocks until synced.
+static esp_err_t host_start(void)
 {
-    if (synced)
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-    synced = xSemaphoreCreateBinary();
-    op_done = xSemaphoreCreateBinary();
-    if (!synced || !op_done)
-    {
-        return ESP_ERR_NO_MEM;
-    }
-
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK)
     {
@@ -838,18 +829,75 @@ esp_err_t ble_link_init(void)
         return ESP_FAIL;
     }
 
+    xSemaphoreTake(synced, 0);
     nimble_port_freertos_init(host_task);
     if (xSemaphoreTake(synced, pdMS_TO_TICKS(SYNC_TIMEOUT_MS)) != pdTRUE)
     {
         return ESP_ERR_TIMEOUT;
     }
+    host_up = true;
     return ESP_OK;
+}
+
+esp_err_t ble_link_init(void)
+{
+    if (synced)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    synced = xSemaphoreCreateBinary();
+    op_done = xSemaphoreCreateBinary();
+    if (!synced || !op_done)
+    {
+        return ESP_ERR_NO_MEM;
+    }
+    return host_start();
+}
+
+esp_err_t ble_link_off(void)
+{
+    if (!host_up)
+    {
+        return ESP_OK;
+    }
+    if (busy)
+    {
+        return ESP_ERR_INVALID_STATE;  // ble_link_stop() first
+    }
+    int64_t t0 = esp_timer_get_time();
+    int     rc = nimble_port_stop();  // waits for the host task to end
+    if (rc != 0)
+    {
+        ESP_LOGE(TAG, "Host stop failed: %d", rc);
+        return ESP_FAIL;
+    }
+    esp_err_t err = nimble_port_deinit();  // the controller too
+    host_up = false;
+    files_ready = false;  // the file channel's server went with the host
+    ESP_LOGI(TAG, "Off in %lld ms: %s", (esp_timer_get_time() - t0) / 1000, esp_err_to_name(err));
+    return err;
+}
+
+esp_err_t ble_link_on(void)
+{
+    if (host_up)
+    {
+        return ESP_OK;
+    }
+    if (!synced)
+    {
+        return ESP_ERR_INVALID_STATE;  // never initialised
+    }
+    int64_t   t0 = esp_timer_get_time();
+    esp_err_t err = host_start();
+    ESP_LOGI(TAG, "On in %lld ms: %s", (esp_timer_get_time() - t0) / 1000, esp_err_to_name(err));
+    return err;
 }
 
 esp_err_t ble_link_own_addr(uint8_t addr[6], uint8_t *type)
 {
     uint8_t val[6];
-    if (!synced || ble_hs_id_copy_addr(own_addr_type, val, NULL) != 0)
+    if (!host_up || ble_hs_id_copy_addr(own_addr_type, val, NULL) != 0)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -868,7 +916,7 @@ esp_err_t ble_link_own_addr(uint8_t addr[6], uint8_t *type)
 esp_err_t ble_link_start(const uint8_t peer[6], uint8_t peer_type, ble_link_role_t r,
                          const uint8_t *data, size_t len, ble_link_done_cb_t cb)
 {
-    if (!synced || busy)
+    if (!host_up || busy)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -989,7 +1037,7 @@ ble_link_prog_t ble_link_progress(uint16_t *done, uint16_t *total)
 esp_err_t ble_link_set_files(const char *send_path, const char *recv_path, uint32_t recv_max,
                              ble_link_files_cb_t cb)
 {
-    if (!synced || busy)
+    if (!host_up || busy)
     {
         return ESP_ERR_INVALID_STATE;
     }

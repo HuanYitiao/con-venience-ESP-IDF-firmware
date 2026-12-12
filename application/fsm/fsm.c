@@ -565,6 +565,10 @@ static void leave(fsm_state_t next)
     if (state == FSM_WIFI_SETUP && next != FSM_WIFI_SETUP)
     {
         portal_stop();
+        if (pairing_ble_on() != ESP_OK)
+        {
+            ESP_LOGE(TAG, "BLE did not come back: no pairing until a restart");
+        }
     }
 }
 
@@ -633,6 +637,9 @@ static void enter(fsm_state_t next, int arg)
             // Starting takes a moment (the password needs the radio on).
             ui_show_message("Wi-Fi", "Starting...");
             ui_refresh_now();
+            // BLE off meanwhile: with it, Wi-Fi had too little memory to
+            // serve the page (down to 6 KB free).
+            pairing_ble_off();
             esp_err_t err = portal_start();
             if (err != ESP_OK)
             {

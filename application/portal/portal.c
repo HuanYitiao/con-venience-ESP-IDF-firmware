@@ -5,11 +5,14 @@
 #include "portal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "pcf85063a.h"
 #include "portal_pages.h"
 #include "sdcard.h"
@@ -19,11 +22,16 @@ static const char *TAG = "portal";
 
 #define WEB_PAGE SDCARD_MOUNT_POINT "/web/profile-generator.html"
 #define WEB_JSZIP SDCARD_MOUNT_POINT "/web/jszip.min.js"
+#define WEB_LAME SDCARD_MOUNT_POINT "/web/lame.min.js"  // the page's MP3 encoder
 // The whole upload is held in RAM: profile.json (at most 2 KB, as contacts
 // takes it), a 128 px avatar (4 KB) and the multipart framing.
 #define UPLOAD_MAX 8192
 #define SETTIME_MAX 256
 #define CHUNK 1024
+// A song is streamed to the card in pieces of this size.
+#define SONG_CHUNK 4096
+// Receive timeouts in a row (5 s each) before a song upload is given up.
+#define SONG_TIMEOUTS 3
 
 static volatile bool saved;
 static char          saved_uuid[CONTACT_UUID_LEN];
@@ -47,18 +55,27 @@ static esp_err_t send_file(httpd_req_t *req, const char *path, const char *type)
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     static char buf[CHUNK];
     size_t      n;
+    size_t      sent = 0;
     esp_err_t   err = ESP_OK;
+    int64_t     t0 = esp_timer_get_time();
     while (err == ESP_OK && (n = fread(buf, 1, sizeof(buf), f)) > 0)
     {
         err = httpd_resp_send_chunk(req, buf, n);
+        sent += err == ESP_OK ? n : 0;
     }
     fclose(f);
-    if (err != ESP_OK)
+    if (err == ESP_OK)
     {
-        ESP_LOGW(TAG, "%s: send broke off", path);
-        return err;
+        err = httpd_resp_send_chunk(req, NULL, 0);
     }
-    return httpd_resp_send_chunk(req, NULL, 0);
+    // Free heap now and its lowest since boot: Wi-Fi, BLE and the display
+    // leave little, and every open connection needs buffers.
+    ESP_LOGI(TAG, "%s: %s %u bytes in %lld ms (%s), heap %u, lowest %u", path,
+             err == ESP_OK ? "sent" : "broke off after", (unsigned)sent,
+             (esp_timer_get_time() - t0) / 1000, esp_err_to_name(err),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+    return err;
 }
 
 static esp_err_t get_profile_page(httpd_req_t *req)
@@ -71,6 +88,11 @@ static esp_err_t get_jszip(httpd_req_t *req)
     return send_file(req, WEB_JSZIP, "application/javascript");
 }
 
+static esp_err_t get_lame(httpd_req_t *req)
+{
+    return send_file(req, WEB_LAME, "application/javascript");
+}
+
 static esp_err_t get_profile_json(httpd_req_t *req)
 {
     return send_file(req, CONTACTS_SELF_JSON, "application/json");
@@ -79,6 +101,11 @@ static esp_err_t get_profile_json(httpd_req_t *req)
 static esp_err_t get_avatar(httpd_req_t *req)
 {
     return send_file(req, CONTACTS_SELF_AVATAR, "application/octet-stream");
+}
+
+static esp_err_t get_song(httpd_req_t *req)
+{
+    return send_file(req, CONTACTS_SELF_SONG, "audio/mpeg");
 }
 
 // ── Pages in flash ───────────────────────────────────────
@@ -372,9 +399,105 @@ static esp_err_t post_upload(httpd_req_t *req)
     {
         return reply(req, "500 Internal Server Error", text, "could not save to the SD card");
     }
+    // A song sent before the first profile was there is listed now.
+    contacts_sync_self_song();
     memcpy(saved_uuid, uuid, sizeof(saved_uuid));
     saved = true;  // after the uuid: portal_saved() reads them the other way round
     return reply(req, "200 OK", text, "ok");
+}
+
+// ── Own song ─────────────────────────────────────────────
+
+// An ID3 tag or an MPEG audio frame sync: anything else is no MP3.
+static bool looks_like_mp3(const uint8_t *p, size_t n)
+{
+    return n >= 3 && (memcmp(p, "ID3", 3) == 0 || (p[0] == 0xFF && (p[1] & 0xE0) == 0xE0));
+}
+
+// The body is the MP3 itself (the page made it), streamed to a temp file on
+// the card and then put in place: it never fits in RAM.
+static esp_err_t post_song(httpd_req_t *req)
+{
+    wifi_ap_touch();
+    static const char text[] = "text/plain";
+    const size_t      len = req->content_len;
+    if (len == 0 || len > CONTACT_SONG_MAX)
+    {
+        ESP_LOGW(TAG, "Song of %u bytes refused", (unsigned)len);
+        return reply(req, len ? "413 Payload Too Large" : "400 Bad Request", text,
+                     len ? "song over 1 MB" : "empty song");
+    }
+    // From the heap, only now: Wi-Fi, BLE and the display leave little.
+    uint8_t *buf = malloc(SONG_CHUNK);
+    FILE    *f = buf ? fopen(CONTACTS_SELF_SONG_TMP, "wb") : NULL;
+    if (!f)
+    {
+        free(buf);
+        return reply(req, "500 Internal Server Error", text,
+                     buf ? "could not write to the SD card" : "out of memory");
+    }
+    size_t      got = 0;
+    int         timeouts = 0;
+    const char *fail = NULL;
+    bool        gone = false;  // the client: no one to answer
+    int64_t     t0 = esp_timer_get_time();
+    while (got < len && !fail)
+    {
+        size_t want = len - got < SONG_CHUNK ? len - got : SONG_CHUNK;
+        int    n = httpd_req_recv(req, (char *)buf, want);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < SONG_TIMEOUTS)
+        {
+            continue;
+        }
+        if (n <= 0)
+        {
+            fail = "broke off";
+            gone = true;
+        }
+        else if (got == 0 && !looks_like_mp3(buf, n))
+        {
+            fail = "not an MP3";
+        }
+        else if (fwrite(buf, 1, n, f) != (size_t)n)
+        {
+            fail = "card write failed";
+        }
+        else
+        {
+            got += n;
+            timeouts = 0;
+            wifi_ap_touch();
+        }
+    }
+    fclose(f);
+    free(buf);
+    if (fail)
+    {
+        ESP_LOGW(TAG, "Song upload %s after %u of %u bytes", fail, (unsigned)got, (unsigned)len);
+        remove(CONTACTS_SELF_SONG_TMP);
+        return gone ? ESP_FAIL : reply(req, "400 Bad Request", text, fail);
+    }
+    int64_t   ms = (esp_timer_get_time() - t0) / 1000;
+    esp_err_t err = contacts_set_self_song(CONTACTS_SELF_SONG_TMP);
+    ESP_LOGI(TAG, "Song: %u bytes in %lld ms (%lld KB/s), saved in %lld ms: %s", (unsigned)len, ms,
+             ms ? (long long)len * 1000 / ms / 1024 : 0, (esp_timer_get_time() - t0) / 1000 - ms,
+             esp_err_to_name(err));
+    if (err != ESP_OK)
+    {
+        return reply(req, "500 Internal Server Error", text, "could not save the song");
+    }
+    return reply(req, "200 OK", text, "ok");
+}
+
+static esp_err_t delete_song(httpd_req_t *req)
+{
+    wifi_ap_touch();
+    esp_err_t err = contacts_set_self_song(NULL);
+    if (err != ESP_OK)
+    {
+        return reply(req, "500 Internal Server Error", "text/plain", "could not remove the song");
+    }
+    return reply(req, "200 OK", "text/plain", "ok");
 }
 
 // ── Start and stop ───────────────────────────────────────
@@ -383,9 +506,13 @@ static const httpd_uri_t routes[] = {
     {.uri = "/", .method = HTTP_GET, .handler = get_index},
     {.uri = "/profile", .method = HTTP_GET, .handler = get_profile_page},
     {.uri = "/jszip.min.js", .method = HTTP_GET, .handler = get_jszip},
+    {.uri = "/lame.min.js", .method = HTTP_GET, .handler = get_lame},
     {.uri = "/profile.json", .method = HTTP_GET, .handler = get_profile_json},
     {.uri = "/avatar.bin", .method = HTTP_GET, .handler = get_avatar},
     {.uri = "/upload", .method = HTTP_POST, .handler = post_upload},
+    {.uri = "/song.mp3", .method = HTTP_GET, .handler = get_song},
+    {.uri = "/song", .method = HTTP_POST, .handler = post_song},
+    {.uri = "/song", .method = HTTP_DELETE, .handler = delete_song},
     {.uri = "/settime", .method = HTTP_GET, .handler = get_settime},
     {.uri = "/settime", .method = HTTP_POST, .handler = post_settime},
 };
@@ -405,7 +532,12 @@ esp_err_t portal_start(void)
         wifi_ap_stop();
         return err;
     }
-    ESP_LOGI(TAG, "Up: %s, %s", wifi_ap_ssid(), wifi_ap_url());
+    // The password too: a PC cannot read the QR code on the screen. Only
+    // on the serial port, and new at every start.
+    ESP_LOGI(TAG, "Up: %s, password %s, %s", wifi_ap_ssid(), wifi_ap_password(), wifi_ap_url());
+    ESP_LOGI(TAG, "Heap %u free, largest block %u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     return ESP_OK;
 }
 

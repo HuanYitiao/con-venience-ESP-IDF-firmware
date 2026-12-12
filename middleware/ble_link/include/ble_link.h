@@ -48,6 +48,12 @@ typedef enum
 // calibration). Blocks until the host is ready, at most a few seconds.
 esp_err_t ble_link_init(void);
 
+// Controller and host off, for the memory they hold (the Wi-Fi portal needs
+// it), and on again (~100 ms; same address). Off: no transfer may run
+// (ESP_ERR_INVALID_STATE), and none starts until on.
+esp_err_t ble_link_off(void);
+esp_err_t ble_link_on(void);
+
 // Our identity address, MSB first (as sent over ACOM), and its type.
 esp_err_t ble_link_own_addr(uint8_t addr[6], uint8_t *type);
 
