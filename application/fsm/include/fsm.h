@@ -16,7 +16,7 @@ typedef enum
     FSM_HOME,            // own avatar, or the own first link as a QR code
     FSM_MENU,            // main, Settings and the reset confirmation (ui_menu)
     FSM_PROFILE,         // a contact card: own or a friend's
-    FSM_LINKS,           // that contact's links
+    FSM_LINKS,           // that contact's song and links
     FSM_LINK_QR,         // one link as a QR code
     FSM_FRIENDS,         // friend list
     FSM_DELETE_CONFIRM,  // "Delete friend?"
@@ -47,6 +47,7 @@ typedef enum
     FSM_EV_PAIR_DONE,      // internal: arg 1 the peer's profile arrived, 0 failed
     FSM_EV_IDLE,           // supervisor: no use for fsm_idle_limit_ms()
     FSM_EV_BATTERY_LOW,    // supervisor: three low readings in a row
+    FSM_EV_SONG_DONE,      // internal: the profile song stopped (arg: its generation)
 } fsm_event_t;
 
 typedef struct

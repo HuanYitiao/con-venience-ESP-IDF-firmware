@@ -61,11 +61,32 @@ typedef struct
 void ui_show_friend_list(const char *const *names, int count, int focus, ui_friend_loader_t load,
                          const ui_friend_actions_t *actions);
 
-// A contact's links by platform, full width. Starts on link focus; RIGHT
-// calls open, LEFT back, and every move on_focus (as the friend list's
-// focus). Without links: "No links".
-void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void (*back)(void),
-                   void (*on_focus)(int index));
+// The song row on the links page.
+typedef enum
+{
+    UI_SONG_NONE,     // no song: no row
+    UI_SONG_STOPPED,  // "Play: <title>"
+    UI_SONG_PLAYING,  // "Stop: <title>"
+    UI_SONG_MUTED,    // "Muted: <title>" (volume off in Settings)
+} ui_song_t;
+
+typedef struct
+{
+    void (*open)(int index);  // RIGHT on a link
+    void (*song)(void);       // RIGHT on the song row
+    void (*back)(void);       // LEFT
+    // The focused row, on every move (as the friend list's focus); -1 is
+    // the song row.
+    void (*focus)(int index);
+} ui_links_actions_t;
+
+// A contact's links by platform, full width, under the song row if there
+// is a song. Starts on row focus (-1 the song row; out of range: the first
+// row). Without a song or links: "No links".
+void ui_show_links(const contact_t *c, int focus, const char *song_title, ui_song_t song,
+                   const ui_links_actions_t *actions);
+// The links page with a song row must be on screen.
+void ui_links_song_update(ui_song_t song);
 
 // A QR code in the middle, between the full side bands: a link, or the own
 // first link on the home page (PAIR click), as the old firmware.

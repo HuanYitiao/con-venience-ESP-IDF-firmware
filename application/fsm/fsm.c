@@ -6,6 +6,9 @@
 //
 // Pairing runs in the pairing component; its events come back through
 // fsm_post, and the peer is saved here, in the task that owns the SD card.
+//
+// A contact's song plays from its links page and keeps playing on that
+// contact's card, links and QR pages; leaving them stops it.
 
 #include "fsm.h"
 
@@ -96,7 +99,13 @@ static fsm_state_t pair_back;
 // The contact on the profile pages, and where LEFT on its card goes.
 static const contact_t *profile;
 static fsm_state_t      profile_back;
-static int              link_focus;
+static int              link_focus;  // -1: the song row
+
+// The profile's song, found when its links page opens. Each play gets a new
+// generation, so the end of an older one does not touch the page.
+static char song_path[CONTACTS_PATH_MAX];
+static bool song_ok;
+static int  song_gen;
 
 static contact_t   friend_contact;  // 4.8 KB: not on the stack
 static int         friend_focus;
@@ -346,6 +355,55 @@ static void link_focused(int index)
     link_focus = index;
 }
 
+static ui_song_t song_row(void)
+{
+    if (!song_ok)
+    {
+        return UI_SONG_NONE;
+    }
+    if (volume == 0)
+    {
+        return UI_SONG_MUTED;
+    }
+    return player_is_playing() ? UI_SONG_PLAYING : UI_SONG_STOPPED;
+}
+
+// From the player's task: back to the LVGL task.
+static void song_done(player_result_t result, void *arg)
+{
+    fsm_post(FSM_EV_SONG_DONE, (int)(intptr_t)arg);
+}
+
+// RIGHT on the song row: play, or stop.
+static void link_song(void)
+{
+    if (!song_ok || volume == 0)
+    {
+        return;  // muted: Settings > Volume turns it on
+    }
+    if (player_is_playing())
+    {
+        player_stop();
+    }
+    else
+    {
+        song_gen++;
+        esp_err_t err = player_play(song_path, song_done, (void *)(intptr_t)song_gen);
+        if (err != ESP_OK)
+        {
+            ESP_LOGW(TAG, "Song %s: %s", song_path, esp_err_to_name(err));
+        }
+    }
+    ui_links_song_update(song_row());
+}
+
+static const ui_links_actions_t links_actions = {
+    .open = link_open,
+    .song = link_song,
+    .back = links_back,
+    .focus = link_focused,
+};
+
 // ── Buttons on pages without focus (LVGL task) ───────────
 
 static void page_keys(button_id_t id, button_action_t action)
@@ -375,7 +433,7 @@ static void page_keys(button_id_t id, button_action_t action)
             }
             else if (right)
             {
-                link_focus = 0;
+                link_focus = -1;  // the song row, or the first link without one
                 enter(FSM_LINKS, 0);
             }
             break;
@@ -479,9 +537,18 @@ static void on_pairing(pairing_event_t event, int arg)
     }
 }
 
+static bool is_profile_page(fsm_state_t s)
+{
+    return s == FSM_PROFILE || s == FSM_LINKS || s == FSM_LINK_QR;
+}
+
 static void leave(fsm_state_t next)
 {
     stop_timers();
+    if (!is_profile_page(next))
+    {
+        player_stop();  // the song belongs to the contact on these pages
+    }
     if (is_pairing(state) && !is_pairing(next))
     {
         pairing_stop();  // a result after this is dropped, as the old firmware
@@ -520,7 +587,9 @@ static void enter(fsm_state_t next, int arg)
             ui_show_contact_card(profile);
             break;
         case FSM_LINKS:
-            ui_show_links(profile, link_focus, link_open, links_back, link_focused);
+            song_ok = contacts_song_path(profile, profile == cfg.self, song_path);
+            ui_show_links(profile, link_focus, contacts_song_title(profile), song_row(),
+                          &links_actions);
             return;
         case FSM_LINK_QR:
             ui_show_qr(profile->links[link_focus].url);
@@ -722,6 +791,14 @@ static void handle(fsm_event_t event, int arg)
             break;
         case FSM_EV_TICK:
             on_tick_event();
+            break;
+        case FSM_EV_SONG_DONE:
+            // The player gives itself free just after: it may still count
+            // as playing, so the row is set from the event.
+            if (arg == song_gen && state == FSM_LINKS && song_ok)
+            {
+                ui_links_song_update(volume ? UI_SONG_STOPPED : UI_SONG_MUTED);
+            }
             break;
         case FSM_EV_PAIR_CONTACT:
             if (state == FSM_PAIRING)
