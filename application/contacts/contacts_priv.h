@@ -10,6 +10,8 @@
 #define SELF_DIR SDCARD_MOUNT_POINT "/self_profile"
 #define SELF_JSON CONTACTS_SELF_JSON
 #define SELF_AVATAR CONTACTS_SELF_AVATAR
+#define SELF_SONG CONTACTS_SELF_SONG
+#define SONG_FILE "song.mp3"
 #define FRIENDS_DIR SDCARD_MOUNT_POINT "/friends_profiles"
 #define FRIENDS_DELETED_DIR SDCARD_MOUNT_POINT "/friends_deleted"
 #define PATH_LEN 128
@@ -63,8 +65,11 @@ void contacts_recover_friends(void);
 
 // Writes FRIENDS_DIR/<uuid> as a whole: the old directory, if any, stays
 // until the new one is complete. avatar may be NULL with avatar_len 0.
+// song is what json describes: the old directory's song.mp3 moves over if
+// it is that song.
 esp_err_t contacts_save_friend(const char *uuid, const char *json, size_t json_len,
-                               const uint8_t *avatar, size_t avatar_len);
+                               const uint8_t *avatar, size_t avatar_len,
+                               const contact_song_t *song);
 
 // ── contacts_fake.c ──────────────────────────────────────
 
