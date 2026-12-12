@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "esp_audio_simple_dec.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mp3_dec.h"
 #include "esp_timer.h"
@@ -221,7 +222,10 @@ static void writer_task(void *arg)
     }
     else if (!stop)
     {
-        ESP_LOGE(TAG, "Nothing decoded");
+        // Mostly memory: the decoder takes its buffers at the first frame.
+        ESP_LOGE(TAG, "Nothing decoded; heap %u free, largest block %u",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     }
 
     int     underruns = 0;
@@ -277,8 +281,9 @@ static void writer_task(void *arg)
              result == PLAYER_ENDED     ? "Ended"
              : result == PLAYER_STOPPED ? "Stopped"
                                         : "Failed",
-             t_play / 1000, esp_err_to_name(err), t_play ? read_us * 100 / t_play : 0,
-             t_play ? decode_us * 100 / t_play : 0, underruns);
+             t_play / 1000, esp_err_to_name(err),
+             t_play >= 1000000 ? read_us * 100 / t_play : 0,  // shares of nothing: 0
+             t_play >= 1000000 ? decode_us * 100 / t_play : 0, underruns);
     if (done_cb)
     {
         done_cb(result, done_arg);
