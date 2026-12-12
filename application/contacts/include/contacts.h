@@ -103,9 +103,18 @@ esp_err_t contacts_install_friend_song(const char *uuid, const char *tmp_path, u
 // there (by hand, or later by the portal) needs nothing else: adds or
 // updates "song" when the file is new or its size changed (reads the whole
 // file for the crc32, about 3 s per MB), and removes it when the file is
-// gone, empty or over CONTACT_SONG_MAX. Rewrites the file only on a change.
-// ESP_ERR_NOT_FOUND without a profile.json.
+// gone, empty or over CONTACT_SONG_MAX. Keeps the title and duration.
+// Rewrites the file only on a change. ESP_ERR_NOT_FOUND without a
+// profile.json.
 esp_err_t contacts_sync_self_song(void);
+
+// Where the portal receives a new own song before contacts_set_self_song().
+#define CONTACTS_SELF_SONG_TMP "/sdcard/self_profile/song.tmp"
+
+// A new own song from tmp_path (removed if refused: empty or over
+// CONTACT_SONG_MAX, ESP_ERR_INVALID_SIZE), or none (tmp_path NULL), and
+// profile.json to match, with a fresh crc32.
+esp_err_t contacts_set_self_song(const char *tmp_path);
 
 // Our own profile. ESP_ERR_NOT_FOUND without a
 // profile.json, ESP_ERR_INVALID_RESPONSE if it does not parse. A missing or
@@ -122,8 +131,9 @@ esp_err_t contacts_ensure_self_uuid(const char *prefer, char out[CONTACT_UUID_LE
 // the page made them. Checked first (it parses, has a name, the avatar
 // fits avatar_res); ESP_ERR_INVALID_ARG if not, and nothing is written.
 // Keeps the uuid already on the card, as the old firmware, else the one in
-// json, else a new one; out (may be NULL) gets it. Keeps the own song: a
-// json without "song" gets the one on the card.
+// json, else a new one; out (may be NULL) gets it. The song's size and
+// crc32 are the card's; json's "song" gives only title and duration (no
+// "song": the card's stay).
 esp_err_t contacts_save_self(const char *json, size_t json_len, const uint8_t *avatar,
                              size_t avatar_len, char out[CONTACT_UUID_LEN]);
 

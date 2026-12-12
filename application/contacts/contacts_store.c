@@ -540,17 +540,35 @@ esp_err_t contacts_save_self(const char *json, size_t json_len, const uint8_t *a
     }
     cJSON_DeleteItemFromObjectCaseSensitive(root, "uuid");
     cJSON_AddStringToObject(root, "uuid", id);
-    // The page sends the profile without the song, which stays on the card.
-    if (read && !cJSON_HasObjectItem(root, "song"))
+    // The song's size and crc32 are the card's (the file came by POST
+    // /song or by hand); the page gives only its title and duration.
+    cJSON *page_song = cJSON_DetachItemFromObjectCaseSensitive(root, "song");
+    cJSON *prev = read ? cJSON_Parse(current) : NULL;
+    cJSON *card_song = cJSON_GetObjectItemCaseSensitive(prev, "song");
+    cJSON *song =
+        cJSON_IsObject(card_song) ? cJSON_Duplicate(card_song, true) : cJSON_CreateObject();
+    static const char *const page_keys[] = {"title", "duration"};
+    for (size_t i = 0; song && cJSON_IsObject(page_song) && i < 2; i++)
     {
-        cJSON *prev = cJSON_Parse(current);
-        cJSON *song = cJSON_GetObjectItemCaseSensitive(prev, "song");
-        if (cJSON_IsObject(song))
+        const cJSON *item = cJSON_GetObjectItemCaseSensitive(page_song, page_keys[i]);
+        if (item)
         {
-            cJSON_AddItemToObject(root, "song", cJSON_Duplicate(song, true));
+            cJSON_DeleteItemFromObjectCaseSensitive(song, page_keys[i]);
+            cJSON_AddItemToObject(song, page_keys[i], cJSON_Duplicate(item, true));
         }
-        cJSON_Delete(prev);
     }
+    if (song && cJSON_GetArraySize(song) > 0)
+    {
+        // Without size and crc32 (no file listed yet) it is no song until
+        // contacts_sync_self_song() finds the file.
+        cJSON_AddItemToObject(root, "song", song);
+    }
+    else
+    {
+        cJSON_Delete(song);
+    }
+    cJSON_Delete(prev);
+    cJSON_Delete(page_song);
     char *final = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!final)
@@ -667,7 +685,9 @@ static esp_err_t file_crc32(const char *path, uint32_t size, uint32_t *crc)
     return ESP_OK;
 }
 
-esp_err_t contacts_sync_self_song(void)
+// force: the crc32 even of a file of the listed size (a new upload; at a
+// fixed bitrate, songs of one length have one size).
+static esp_err_t sync_song(bool force)
 {
     contacts_recover_file(SELF_JSON);
     static char json[PROFILE_JSON_MAX + 1];
@@ -703,10 +723,10 @@ esp_err_t contacts_sync_self_song(void)
             change = true;
         }
     }
-    else if (c.song.size != (uint32_t)st.st_size)
+    else if (force || c.song.size != (uint32_t)st.st_size)
     {
-        // A new file. One of the same size is taken as the same song: the
-        // crc32 of every boot would cost seconds.
+        // A new file. Else one of the same size is taken as the same song:
+        // the crc32 of every boot would cost seconds.
         uint32_t crc = 0;
         err = file_crc32(SELF_SONG, (uint32_t)st.st_size, &crc);
         if (err == ESP_OK)
@@ -716,6 +736,18 @@ esp_err_t contacts_sync_self_song(void)
             cJSON *song = cJSON_CreateObject();
             cJSON_AddNumberToObject(song, "size", (double)st.st_size);
             cJSON_AddStringToObject(song, "crc32", hex);
+            // Title and duration stay: the page sends them with the profile,
+            // which may come before or after the file.
+            cJSON                   *old = cJSON_GetObjectItemCaseSensitive(root, "song");
+            static const char *const kept[] = {"title", "duration"};
+            for (size_t i = 0; i < 2; i++)
+            {
+                const cJSON *item = cJSON_GetObjectItemCaseSensitive(old, kept[i]);
+                if (item)
+                {
+                    cJSON_AddItemToObject(song, kept[i], cJSON_Duplicate(item, true));
+                }
+            }
             cJSON_DeleteItemFromObjectCaseSensitive(root, "song");
             cJSON_AddItemToObject(root, "song", song);
             change = added = true;
@@ -740,4 +772,39 @@ esp_err_t contacts_sync_self_song(void)
     }
     cJSON_Delete(root);
     return err;
+}
+
+esp_err_t contacts_sync_self_song(void)
+{
+    return sync_song(false);
+}
+
+esp_err_t contacts_set_self_song(const char *tmp_path)
+{
+    struct stat st;
+    if (tmp_path && (stat(tmp_path, &st) != 0 || st.st_size <= 0 || st.st_size > CONTACT_SONG_MAX))
+    {
+        remove(tmp_path);
+        return ESP_ERR_INVALID_SIZE;
+    }
+    // FAT renames do not replace: the old song goes first.
+    if (unlink(SELF_SONG) != 0 && errno != ENOENT)
+    {
+        ESP_LOGE(TAG, "Remove %s failed (errno %d)", SELF_SONG, errno);
+        if (tmp_path)
+        {
+            remove(tmp_path);
+        }
+        return ESP_FAIL;
+    }
+    if (tmp_path && rename(tmp_path, SELF_SONG) != 0)
+    {
+        ESP_LOGE(TAG, "Move the song to %s failed (errno %d)", SELF_SONG, errno);
+        remove(tmp_path);
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "Own song %s", tmp_path ? "replaced" : "removed");
+    esp_err_t err = sync_song(true);
+    // No profile.json yet (first setup): the profile upload lists it.
+    return err == ESP_ERR_NOT_FOUND ? ESP_OK : err;
 }
