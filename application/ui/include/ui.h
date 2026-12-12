@@ -87,13 +87,15 @@ typedef struct
     void (*wifi_setup)(void);
     void (*clock)(void);
     void (*auto_sleep)(bool on);
+    void (*volume)(uint8_t percent);  // each RIGHT steps it: Off, 25, 50, 75, 100 %
     void (*reset_profile)(void);
     void (*exit)(void);  // LEFT on the main page
 } ui_menu_actions_t;
 
 // The menu, back on the page and entry last shown; on its first entry after
 // ui_menu_rewind(). battery_mv 0: no reading (shown as "--").
-void ui_show_menu(const ui_menu_actions_t *actions, uint16_t battery_mv, bool auto_sleep);
+void ui_show_menu(const ui_menu_actions_t *actions, uint16_t battery_mv, bool auto_sleep,
+                  uint8_t volume);
 void ui_menu_rewind(void);
 
 // Clock page. Fail-closed as the old firmware: without trusted time it

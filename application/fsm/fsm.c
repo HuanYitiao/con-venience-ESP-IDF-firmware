@@ -18,10 +18,12 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "nvs.h"
 #include "pairing.h"
 #include "pcf85063a.h"
-#include "ui.h"
+#include "player.h"
 #include "portal.h"
+#include "ui.h"
 #include "wifi_ap.h"
 
 static const char *TAG = "fsm";
@@ -42,6 +44,9 @@ static const char *TAG = "fsm";
 #define IDLE_WIFI_MS (5 * 60 * 1000)
 #define LOW_BATTERY_MS 5000
 #define QUEUE_LEN 16
+#define SETTINGS_NVS_NAMESPACE "settings"
+#define VOLUME_NVS_KEY "volume"
+#define VOLUME_DEFAULT 50  // %, as the player's
 
 static const char *const state_names[] = {
     [FSM_HOME] = "HOME",
@@ -74,6 +79,7 @@ static fsm_config_t  cfg;
 static QueueHandle_t queue;
 static fsm_state_t   state;
 static bool          auto_sleep = true;
+static uint8_t       volume = VOLUME_DEFAULT;  // Settings > Volume, kept in NVS
 
 // The state's timeout: one-shot, tagged with a generation so a timeout that
 // was already queued when the state changed is dropped.
@@ -217,6 +223,37 @@ static void menu_auto_sleep(bool on)
     ESP_LOGI(TAG, "Auto sleep %s", on ? "on" : "off");
 }
 
+static void menu_volume(uint8_t percent)
+{
+    volume = percent;
+    player_set_volume(percent);
+    nvs_handle_t nvs;
+    esp_err_t    err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err == ESP_OK)
+    {
+        err = nvs_set_u8(nvs, VOLUME_NVS_KEY, percent);
+        if (err == ESP_OK)
+        {
+            err = nvs_commit(nvs);
+        }
+        nvs_close(nvs);
+    }
+    ESP_LOGI(TAG, "Volume %u %%: %s", percent, esp_err_to_name(err));
+}
+
+static void load_volume(void)
+{
+    nvs_handle_t nvs;
+    uint8_t      v = VOLUME_DEFAULT;
+    if (nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &nvs) == ESP_OK)
+    {
+        nvs_get_u8(nvs, VOLUME_NVS_KEY, &v);  // unset: the default stays
+        nvs_close(nvs);
+    }
+    volume = v > 100 ? 100 : v;
+    player_set_volume(volume);
+}
+
 static void menu_reset(void)
 {
     enter(FSM_RESETTING, 0);
@@ -233,6 +270,7 @@ static const ui_menu_actions_t menu_actions = {
     .wifi_setup = menu_wifi,
     .clock = menu_clock,
     .auto_sleep = menu_auto_sleep,
+    .volume = menu_volume,
     .reset_profile = menu_reset,
     .exit = menu_exit,
 };
@@ -476,7 +514,7 @@ static void enter(fsm_state_t next, int arg)
             }
             break;
         case FSM_MENU:
-            ui_show_menu(&menu_actions, cfg.battery_mv, auto_sleep);
+            ui_show_menu(&menu_actions, cfg.battery_mv, auto_sleep, volume);
             return;
         case FSM_PROFILE:
             ui_show_contact_card(profile);
@@ -780,6 +818,7 @@ void fsm_start(const fsm_config_t *config)
         ESP_LOGE(TAG, "Out of memory");
         return;
     }
+    load_volume();
     ui_set_poll(drain_events);
     ui_set_global_key_handler(pair_keys);
     pair_back = FSM_HOME;

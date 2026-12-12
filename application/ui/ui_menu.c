@@ -1,6 +1,6 @@
 // The menu: main (My Profile, Friends, Settings), Settings (Wi-Fi setup,
-// Clock, Auto sleep, Reset Profile) and the reset confirmation, as the old
-// firmware. Entries that leave the menu call back into the caller.
+// Clock, Auto sleep, Volume (new), Reset Profile) and the reset
+// confirmation, as the old firmware. Entries that leave the menu call back into the caller.
 //
 // Built the way LVGL 9.6 recommends now that lv_menu is deprecated (see its
 // lv_example_menu_navigation): one container per page, only one of them
@@ -54,6 +54,10 @@ static lv_obj_t                *title;
 static lv_obj_t                *pages[PAGE_COUNT];
 static lv_obj_t                *highlights[PAGE_COUNT];  // one per page, its last child
 static bool                     auto_sleep_on;
+static uint8_t                  volume_now;
+
+// The volume steps RIGHT goes through, from Off.
+static const uint8_t volume_steps[] = {0, 25, 50, 75, 100};
 
 // Where the menu was left: the page path and the focused entry on each
 // level, so it reopens there after a visit to the card, clock, pairing ...
@@ -245,6 +249,7 @@ typedef enum
     ENTRY_WIFI,
     ENTRY_CLOCK,
     ENTRY_AUTO_SLEEP,
+    ENTRY_VOLUME,
     ENTRY_RESET,
     ENTRY_RESET_CANCEL,
     ENTRY_RESET_CONFIRM,
@@ -254,6 +259,32 @@ static void set_auto_sleep_text(lv_obj_t *entry)
 {
     lv_label_set_text(lv_obj_get_child(entry, 0),
                       auto_sleep_on ? "Auto sleep: On" : "Auto sleep: Off");
+}
+
+static void set_volume_text(lv_obj_t *entry)
+{
+    if (volume_now == 0)
+    {
+        lv_label_set_text(lv_obj_get_child(entry, 0), "Volume: Off");
+    }
+    else
+    {
+        lv_label_set_text_fmt(lv_obj_get_child(entry, 0), "Volume: %u%%", volume_now);
+    }
+}
+
+// The next step up, back to Off after the loudest. A volume between steps
+// goes to the next one above it.
+static uint8_t next_volume(uint8_t v)
+{
+    for (size_t i = 0; i < sizeof(volume_steps); i++)
+    {
+        if (volume_steps[i] > v)
+        {
+            return volume_steps[i];
+        }
+    }
+    return volume_steps[0];
 }
 
 static void on_click(lv_event_t *e)
@@ -284,6 +315,15 @@ static void on_click(lv_event_t *e)
             if (actions->auto_sleep)
             {
                 actions->auto_sleep(auto_sleep_on);
+            }
+            break;
+        case ENTRY_VOLUME:
+            // Steps in place, as Auto sleep.
+            volume_now = next_volume(volume_now);
+            set_volume_text(entry);
+            if (actions->volume)
+            {
+                actions->volume(volume_now);
             }
             break;
         case ENTRY_RESET:
@@ -362,10 +402,11 @@ static lv_obj_t *add_page(lv_obj_t *content)
     return page;
 }
 
-void ui_show_menu(const ui_menu_actions_t *a, uint16_t battery_mv, bool auto_sleep)
+void ui_show_menu(const ui_menu_actions_t *a, uint16_t battery_mv, bool auto_sleep, uint8_t volume)
 {
     actions = a;
     auto_sleep_on = auto_sleep;
+    volume_now = volume;
     building = true;
     // The last menu's highlights are on the old screen: an entry focused
     // while this one is built must not move them.
@@ -411,6 +452,7 @@ void ui_show_menu(const ui_menu_actions_t *a, uint16_t battery_mv, bool auto_sle
     add_entry(PAGE_SETTINGS, "Wi-Fi setup", ENTRY_WIFI);
     add_entry(PAGE_SETTINGS, "Clock", ENTRY_CLOCK);
     set_auto_sleep_text(add_entry(PAGE_SETTINGS, "", ENTRY_AUTO_SLEEP));
+    set_volume_text(add_entry(PAGE_SETTINGS, "", ENTRY_VOLUME));
     add_entry(PAGE_SETTINGS, "Reset Profile", ENTRY_RESET);
 
     pages[PAGE_RESET] = add_page(content);
