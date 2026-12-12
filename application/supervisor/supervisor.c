@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "fsm.h"
+#include "player.h"
 #include "power.h"
 #include "sdcard.h"
 #include "wifi_ap.h"
@@ -50,7 +51,8 @@ static void check_idle(bool usb)
     static fsm_state_t last_state;
     static bool        posted;
     fsm_state_t        state = fsm_state();
-    if (state != last_state || usb || !fsm_auto_sleep())
+    // A song playing is use too: the countdown starts when it ends.
+    if (state != last_state || usb || !fsm_auto_sleep() || player_is_playing())
     {
         last_state = state;
         posted = false;

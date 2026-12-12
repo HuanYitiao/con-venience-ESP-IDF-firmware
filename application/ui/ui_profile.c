@@ -1,6 +1,8 @@
-// Profile pages, as the old firmware: the link list, a link's QR code, the
-// friend delete confirmation, and the blank standby screen.
+// Profile pages, as the old firmware: the link list (with the profile's
+// song on top, new), a link's QR code, the friend delete confirmation, and
+// the blank standby screen.
 
+#include <stdio.h>
 #include <string.h>
 
 #include "battery.h"
@@ -11,49 +13,68 @@
 
 // ── Links ────────────────────────────────────────────────
 
-static void (*links_open)(int index);
-static void (*links_back)(void);
-static void (*links_focus)(int index);
+#define SONG_ROW (-1)
+
+static const ui_links_actions_t *links_actions;
+static lv_obj_t                 *song_label;  // NULL without a song row
+static char                      song_title[CONTACT_SONG_TITLE_LEN];
 
 static void on_link_focus(lv_event_t *e)
 {
-    if (links_focus)
+    if (links_actions->focus)
     {
-        links_focus((int)(intptr_t)lv_event_get_user_data(e));
+        links_actions->focus((int)(intptr_t)lv_event_get_user_data(e));
     }
 }
 
 static void on_link_key(lv_event_t *e)
 {
     uint32_t key = lv_event_get_key(e);
-    if (key == LV_KEY_ENTER && links_open)
+    int      index = (int)(intptr_t)lv_event_get_user_data(e);
+    if (key == LV_KEY_ENTER && index == SONG_ROW && links_actions->song)
     {
-        links_open((int)(intptr_t)lv_event_get_user_data(e));
+        links_actions->song();
     }
-    else if (key == LV_KEY_ESC && links_back)
+    else if (key == LV_KEY_ENTER && index != SONG_ROW && links_actions->open)
     {
-        links_back();
+        links_actions->open(index);
+    }
+    else if (key == LV_KEY_ESC && links_actions->back)
+    {
+        links_actions->back();
     }
 }
 
 static void no_links_keys(button_id_t id, button_action_t action)
 {
-    if (id == BUTTON_LEFT && links_back)
+    if (id == BUTTON_LEFT && links_actions->back)
     {
-        links_back();
+        links_actions->back();
+    }
+}
+
+void ui_links_song_update(ui_song_t song)
+{
+    static const char *const verbs[] = {
+        [UI_SONG_STOPPED] = "Play",
+        [UI_SONG_PLAYING] = "Stop",
+        [UI_SONG_MUTED] = "Muted",
+    };
+    if (song_label && song != UI_SONG_NONE)
+    {
+        lv_label_set_text_fmt(song_label, "%s: %s", verbs[song], song_title);
     }
 }
 
 // Full width and no avatar beside it, so rows invert, as in the menu.
-void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void (*back)(void),
-                   void (*on_focus)(int index))
+void ui_show_links(const contact_t *c, int focus, const char *title, ui_song_t song,
+                   const ui_links_actions_t *actions)
 {
-    links_open = open;
-    links_back = back;
-    links_focus = on_focus;
+    links_actions = actions;
+    song_label = NULL;
     lv_obj_t *scr = ui_screen_create();
 
-    if (c->link_count == 0)
+    if (c->link_count == 0 && song == UI_SONG_NONE)
     {
         ui_centered_label(scr, UI_FONT_LARGE, 56, "No links");
         ui_screen_show(scr);
@@ -67,16 +88,25 @@ void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void 
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
 
-    if (focus < 0 || focus >= c->link_count)
+    const int first = song != UI_SONG_NONE ? SONG_ROW : 0;
+    if (focus < first || focus >= c->link_count)
     {
-        focus = 0;
+        focus = first;
     }
     lv_obj_t *start = NULL;
-    for (int i = 0; i < c->link_count; i++)
+    for (int i = first; i < c->link_count; i++)
     {
-        lv_obj_t *row = ui_inverted_row(list, UI_SCREEN_W, c->links[i].platform);
+        lv_obj_t *row =
+            ui_inverted_row(list, UI_SCREEN_W, i == SONG_ROW ? "" : c->links[i].platform);
         lv_obj_add_event_cb(row, on_link_key, LV_EVENT_KEY, (void *)(intptr_t)i);
         lv_obj_add_event_cb(row, on_link_focus, LV_EVENT_FOCUSED, (void *)(intptr_t)i);
+        if (i == SONG_ROW)
+        {
+            // Fits: a title or a name, both shorter than the buffer.
+            snprintf(song_title, sizeof(song_title), "%s", title ? title : "");
+            song_label = lv_obj_get_child(row, 0);
+            ui_links_song_update(song);
+        }
         if (i == focus)
         {
             start = row;

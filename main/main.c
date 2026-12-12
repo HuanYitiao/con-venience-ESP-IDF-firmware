@@ -16,6 +16,7 @@
 #include "nvs_flash.h"
 #include "pairing.h"
 #include "pcf85063a.h"
+#include "player.h"
 #include "power.h"
 #include "sdcard.h"
 #include "st75256.h"
@@ -126,6 +127,7 @@ static void startup_beep(void)
 // still up, the card lets go of the bus, then the peripheral rail goes.
 static void shutdown(uint32_t wake_after_sec)
 {
+    player_stop();  // reads the card and drives the amp
     st75256_sleep();
     if (sdcard_is_mounted())
     {
@@ -309,6 +311,11 @@ void app_main(void)
             if (pair_err != ESP_OK)
             {
                 ESP_LOGE(TAG, "Pairing init failed: %s", esp_err_to_name(pair_err));
+            }
+            esp_err_t player_err = player_init();  // profile songs; nothing runs until one plays
+            if (player_err != ESP_OK)
+            {
+                ESP_LOGE(TAG, "Player init failed: %s", esp_err_to_name(player_err));
             }
             const fsm_config_t config = {
                 .self = &self,

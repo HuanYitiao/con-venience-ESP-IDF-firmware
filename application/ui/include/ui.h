@@ -61,11 +61,32 @@ typedef struct
 void ui_show_friend_list(const char *const *names, int count, int focus, ui_friend_loader_t load,
                          const ui_friend_actions_t *actions);
 
-// A contact's links by platform, full width. Starts on link focus; RIGHT
-// calls open, LEFT back, and every move on_focus (as the friend list's
-// focus). Without links: "No links".
-void ui_show_links(const contact_t *c, int focus, void (*open)(int index), void (*back)(void),
-                   void (*on_focus)(int index));
+// The song row on the links page.
+typedef enum
+{
+    UI_SONG_NONE,     // no song: no row
+    UI_SONG_STOPPED,  // "Play: <title>"
+    UI_SONG_PLAYING,  // "Stop: <title>"
+    UI_SONG_MUTED,    // "Muted: <title>" (volume off in Settings)
+} ui_song_t;
+
+typedef struct
+{
+    void (*open)(int index);  // RIGHT on a link
+    void (*song)(void);       // RIGHT on the song row
+    void (*back)(void);       // LEFT
+    // The focused row, on every move (as the friend list's focus); -1 is
+    // the song row.
+    void (*focus)(int index);
+} ui_links_actions_t;
+
+// A contact's links by platform, full width, under the song row if there
+// is a song. Starts on row focus (-1 the song row; out of range: the first
+// row). Without a song or links: "No links".
+void ui_show_links(const contact_t *c, int focus, const char *song_title, ui_song_t song,
+                   const ui_links_actions_t *actions);
+// The links page with a song row must be on screen.
+void ui_links_song_update(ui_song_t song);
 
 // A QR code in the middle, between the full side bands: a link, or the own
 // first link on the home page (PAIR click), as the old firmware.
@@ -87,13 +108,15 @@ typedef struct
     void (*wifi_setup)(void);
     void (*clock)(void);
     void (*auto_sleep)(bool on);
+    void (*volume)(uint8_t percent);  // each RIGHT steps it: Off, 25, 50, 75, 100 %
     void (*reset_profile)(void);
     void (*exit)(void);  // LEFT on the main page
 } ui_menu_actions_t;
 
 // The menu, back on the page and entry last shown; on its first entry after
 // ui_menu_rewind(). battery_mv 0: no reading (shown as "--").
-void ui_show_menu(const ui_menu_actions_t *actions, uint16_t battery_mv, bool auto_sleep);
+void ui_show_menu(const ui_menu_actions_t *actions, uint16_t battery_mv, bool auto_sleep,
+                  uint8_t volume);
 void ui_menu_rewind(void);
 
 // Clock page. Fail-closed as the old firmware: without trusted time it

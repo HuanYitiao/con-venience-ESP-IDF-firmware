@@ -32,9 +32,9 @@
 // then save, replace, interrupted save, bad packages, delete and archive on
 // a test friend. Leaves the card as it was.
 #define HW_TEST_CONTACTS 8
-// Experiment: plays every .mp3 in the SD card root (8 to 48 kHz, mono or
-// stereo; stereo is mixed down), decoded by esp_audio_codec. UP/DOWN volume,
-// PAIR or RIGHT next file. Logs bitrate, card and decoder load, underruns.
+// Plays the own profile song (/self_profile/song.mp3) through the player
+// module. UP/DOWN volume, PAIR or RIGHT stop. The player logs card and
+// decoder load and underruns.
 #define HW_TEST_MUSIC 9
 // Experiment: file transfer over a BLE L2CAP channel between two boards
 // (the full device and/or the test rig, which has no MCP23017). Touch, then
