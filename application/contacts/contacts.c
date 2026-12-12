@@ -5,7 +5,9 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "cJSON.h"
 #include "contacts_priv.h"
@@ -63,6 +65,39 @@ bool contacts_uuid_normalize(const char *s, char out[CONTACT_UUID_LEN])
     return true;
 }
 
+// "song": {"size", "crc32", "duration", "title"}. Anything off in size or
+// crc32 (also from a hostile peer) means no song.
+static void parse_song(const cJSON *song, contact_song_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!cJSON_IsObject(song))
+    {
+        return;
+    }
+    const cJSON *size = cJSON_GetObjectItemCaseSensitive(song, "size");
+    const cJSON *crc = cJSON_GetObjectItemCaseSensitive(song, "crc32");
+    if (!cJSON_IsNumber(size) || size->valuedouble < 1 || size->valuedouble > CONTACT_SONG_MAX
+        || !cJSON_IsString(crc) || strlen(crc->valuestring) != 8)
+    {
+        return;
+    }
+    for (int i = 0; i < 8; i++)
+    {
+        if (!isxdigit((unsigned char)crc->valuestring[i]))
+        {
+            return;
+        }
+    }
+    out->size = (uint32_t)size->valuedouble;
+    out->crc32 = (uint32_t)strtoul(crc->valuestring, NULL, 16);
+    const cJSON *duration = cJSON_GetObjectItemCaseSensitive(song, "duration");
+    if (cJSON_IsNumber(duration) && duration->valuedouble >= 1 && duration->valuedouble <= 0xFFFF)
+    {
+        out->duration = (uint16_t)duration->valuedouble;
+    }
+    copy_field(out->title, sizeof(out->title), song, "title");
+}
+
 esp_err_t contacts_parse_profile(const char *json, contact_t *out)
 {
     cJSON *root = cJSON_Parse(json);
@@ -106,8 +141,38 @@ esp_err_t contacts_parse_profile(const char *json, contact_t *out)
     }
     out->avatar_mode = cJSON_IsNumber(mode) ? (uint8_t)mode->valueint : 0;
 
+    parse_song(cJSON_GetObjectItemCaseSensitive(root, "song"), &out->song);
+
     cJSON_Delete(root);
     return ESP_OK;
+}
+
+bool contacts_song_path(const contact_t *c, bool self, char out[CONTACTS_PATH_MAX])
+{
+    out[0] = '\0';
+    if (!c->song.size)
+    {
+        return false;
+    }
+    if (self)
+    {
+        snprintf(out, CONTACTS_PATH_MAX, "%s", SELF_SONG);
+    }
+    else if (c->uuid[0])
+    {
+        snprintf(out, CONTACTS_PATH_MAX, "%s/%s/" SONG_FILE, FRIENDS_DIR, c->uuid);
+    }
+    else
+    {
+        return false;
+    }
+    struct stat st;
+    return stat(out, &st) == 0 && (uint32_t)st.st_size == c->song.size;
+}
+
+const char *contacts_song_title(const contact_t *c)
+{
+    return c->song.title[0] ? c->song.title : c->name;
 }
 
 int contacts_read_text(const char *path, char *buf, size_t size)
@@ -177,8 +242,9 @@ esp_err_t contacts_load_self(contact_t *out)
     esp_err_t err = load_profile(SELF_DIR, out, true);
     if (err == ESP_OK)
     {
-        ESP_LOGI(TAG, "Self: %s, %s, %u links, avatar %u px", out->name,
-                 out->uuid[0] ? out->uuid : "no uuid", out->link_count, out->avatar_res);
+        ESP_LOGI(TAG, "Self: %s, %s, %u links, avatar %u px, song %lu bytes", out->name,
+                 out->uuid[0] ? out->uuid : "no uuid", out->link_count, out->avatar_res,
+                 (unsigned long)out->song.size);
     }
     return err;
 }

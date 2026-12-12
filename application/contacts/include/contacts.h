@@ -9,6 +9,8 @@
 // Contacts on the SD card, in the old firmware's layout:
 //   /self_profile/profile.json, /self_profile/avatar.bin
 //   /friends_profiles/<uuid>/profile.json, avatar.bin
+//   song.mp3 next to them, in either directory (new; the old firmware has
+//   no songs and ignores the "song" field)
 //   /friends_deleted/<uuid>[_N]/                   deleted friends
 //   /self_profile_N/, /friends_profiles_N/          archived profiles
 // Every write survives a reset at any point; see contacts_store.c.
@@ -35,6 +37,25 @@ typedef struct
     char url[CONTACT_URL_LEN];
 } contact_link_t;
 
+// A profile's song: an MP3 file, song.mp3 in the profile's directory.
+// profile.json describes it as
+//   "song": {"size": 712345, "crc32": "1a2b3c4d", "duration": 118, "title": "..."}
+// size and crc32 (of the whole file, as zlib's crc32) are required, the rest
+// is optional. The title is what the owner typed on the portal page; without
+// one the song goes by the owner's name (contacts_song_title). The description travels in the profile; the file goes
+// separately, and a receiver that already has a file of that size and crc32
+// keeps it.
+#define CONTACT_SONG_MAX (1024 * 1024)  // bytes; 2 min at 48 kbps mono is 720 KB
+#define CONTACT_SONG_TITLE_LEN 64
+
+typedef struct
+{
+    uint32_t size;  // bytes, 0 = no song
+    uint32_t crc32;
+    uint16_t duration;  // seconds, 0 = not given
+    char     title[CONTACT_SONG_TITLE_LEN];
+} contact_song_t;
+
 typedef struct
 {
     char           uuid[CONTACT_UUID_LEN];
@@ -46,11 +67,33 @@ typedef struct
     uint8_t        avatar_res;   // side length in pixels, 0 = no avatar
     uint8_t        avatar_mode;  // as in profile.json; the data is 2bpp either way
     uint8_t        avatar[CONTACT_AVATAR_LEN_MAX];
+    contact_song_t song;
 } contact_t;
 
 // The own profile's files, for serving them as they are.
 #define CONTACTS_SELF_JSON "/sdcard/self_profile/profile.json"
 #define CONTACTS_SELF_AVATAR "/sdcard/self_profile/avatar.bin"
+#define CONTACTS_SELF_SONG "/sdcard/self_profile/song.mp3"
+
+// Room for any song path, own or a friend's.
+#define CONTACTS_PATH_MAX 64
+
+// Where c's song is: the own one (self) or a friend's (by uuid). out gets
+// the path whenever c lists a song; true only if the file is there with the
+// size the profile gives (the crc32 is checked when a song arrives, not on
+// every play).
+bool contacts_song_path(const contact_t *c, bool self, char out[CONTACTS_PATH_MAX]);
+
+// The name to show for c's song: its title, else c's name.
+const char *contacts_song_title(const contact_t *c);
+
+// Makes our profile.json describe the song.mp3 next to it, so a song copied
+// there (by hand, or later by the portal) needs nothing else: adds or
+// updates "song" when the file is new or its size changed (reads the whole
+// file for the crc32, about 3 s per MB), and removes it when the file is
+// gone, empty or over CONTACT_SONG_MAX. Rewrites the file only on a change.
+// ESP_ERR_NOT_FOUND without a profile.json.
+esp_err_t contacts_sync_self_song(void);
 
 // Our own profile. ESP_ERR_NOT_FOUND without a
 // profile.json, ESP_ERR_INVALID_RESPONSE if it does not parse. A missing or
@@ -67,7 +110,8 @@ esp_err_t contacts_ensure_self_uuid(const char *prefer, char out[CONTACT_UUID_LE
 // the page made them. Checked first (it parses, has a name, the avatar
 // fits avatar_res); ESP_ERR_INVALID_ARG if not, and nothing is written.
 // Keeps the uuid already on the card, as the old firmware, else the one in
-// json, else a new one; out (may be NULL) gets it.
+// json, else a new one; out (may be NULL) gets it. Keeps the own song: a
+// json without "song" gets the one on the card.
 esp_err_t contacts_save_self(const char *json, size_t json_len, const uint8_t *avatar,
                              size_t avatar_len, char out[CONTACT_UUID_LEN]);
 

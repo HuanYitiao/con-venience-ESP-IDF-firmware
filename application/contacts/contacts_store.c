@@ -21,6 +21,7 @@
 #include "contacts_priv.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_rom_crc.h"
 
 static const char *TAG = "contacts";
 
@@ -229,8 +230,41 @@ void contacts_recover_friends(void)
     }
 }
 
+// The song is far larger than the rest and comes separately, so a new copy
+// of a friend keeps the old song.mp3 if the new profile describes that same
+// file (size and crc32): it moves into the staging directory. A reset right
+// after the move loses only the song, which the next exchange sends again.
+static void keep_song(const char *dir, const char *staged, const contact_song_t *song)
+{
+    char from[PATH_LEN], to[PATH_LEN], json_path[PATH_LEN];
+    if (!song || !song->size || !make_path(from, "%s/" SONG_FILE, dir)
+        || !make_path(to, "%s/" SONG_FILE, staged) || !make_path(json_path, "%s/profile.json", dir))
+    {
+        return;
+    }
+    static char      json[PROFILE_JSON_MAX + 1];
+    static contact_t old;  // 4.8 KB: not on the stack
+    memset(&old, 0, sizeof(old));
+    struct stat st;
+    if (contacts_read_text(json_path, json, sizeof(json)) < 0
+        || contacts_parse_profile(json, &old) != ESP_OK || old.song.size != song->size
+        || old.song.crc32 != song->crc32 || stat(from, &st) != 0
+        || (uint32_t)st.st_size != song->size)
+    {
+        return;  // no song, or another one: it goes with the old directory
+    }
+    if (rename(from, to) == 0)
+    {
+        ESP_LOGI(TAG, "Kept the song of %s (%lu bytes)", dir, (unsigned long)song->size);
+    }
+    else
+    {
+        ESP_LOGW(TAG, "Keep the song of %s failed (errno %d)", dir, errno);
+    }
+}
+
 esp_err_t contacts_save_friend(const char *uuid, const char *json, size_t json_len,
-                               const uint8_t *avatar, size_t avatar_len)
+                               const uint8_t *avatar, size_t avatar_len, const contact_song_t *song)
 {
     char dir[PATH_LEN], staged[PATH_LEN], old[PATH_LEN], json_path[PATH_LEN], avatar_path[PATH_LEN];
     if (!make_path(dir, "%s/%s", FRIENDS_DIR, uuid)
@@ -263,6 +297,10 @@ esp_err_t contacts_save_friend(const char *uuid, const char *json, size_t json_l
     }
 
     bool replacing = contacts_path_exists(dir);
+    if (replacing)
+    {
+        keep_song(dir, staged, song);
+    }
     if (replacing && rename(dir, old) != 0)
     {
         ESP_LOGE(TAG, "Move %s aside failed (errno %d)", dir, errno);
@@ -477,8 +515,8 @@ esp_err_t contacts_save_self(const char *json, size_t json_len, const uint8_t *a
     contacts_recover_file(SELF_JSON);
     static contact_t old;
     memset(&old, 0, sizeof(old));
-    bool have = contacts_read_text(SELF_JSON, current, sizeof(current)) >= 0
-                && contacts_parse_profile(current, &old) == ESP_OK && old.uuid[0];
+    const bool read = contacts_read_text(SELF_JSON, current, sizeof(current)) >= 0;
+    bool       have = read && contacts_parse_profile(current, &old) == ESP_OK && old.uuid[0];
     if (have)
     {
         memcpy(id, old.uuid, CONTACT_UUID_LEN);
@@ -502,11 +540,27 @@ esp_err_t contacts_save_self(const char *json, size_t json_len, const uint8_t *a
     }
     cJSON_DeleteItemFromObjectCaseSensitive(root, "uuid");
     cJSON_AddStringToObject(root, "uuid", id);
+    // The page sends the profile without the song, which stays on the card.
+    if (read && !cJSON_HasObjectItem(root, "song"))
+    {
+        cJSON *prev = cJSON_Parse(current);
+        cJSON *song = cJSON_GetObjectItemCaseSensitive(prev, "song");
+        if (cJSON_IsObject(song))
+        {
+            cJSON_AddItemToObject(root, "song", cJSON_Duplicate(song, true));
+        }
+        cJSON_Delete(prev);
+    }
     char *final = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!final)
     {
         return ESP_ERR_NO_MEM;
+    }
+    if (strlen(final) > PROFILE_JSON_MAX)  // the kept song made it too long to read back
+    {
+        cJSON_free(final);
+        return ESP_ERR_INVALID_ARG;
     }
 
     // The avatar first: profile.json decides what the avatar is, so it goes
@@ -529,6 +583,111 @@ esp_err_t contacts_save_self(const char *json, size_t json_len, const uint8_t *a
         {
             memcpy(out, id, CONTACT_UUID_LEN);
         }
+        contacts_sync_self_song();  // a kept song is already right; this only checks
     }
+    return err;
+}
+
+// ── Own song ─────────────────────────────────────────────
+
+// crc32 of a whole file, which must be size bytes long.
+static esp_err_t file_crc32(const char *path, uint32_t size, uint32_t *crc)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+    static uint8_t buf[4096];
+    uint32_t       c = 0;
+    size_t         total = 0;
+    size_t         n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+    {
+        c = esp_rom_crc32_le(c, buf, n);
+        total += n;
+    }
+    fclose(f);
+    if (total != size)
+    {
+        ESP_LOGE(TAG, "%s: read %u of %lu bytes", path, (unsigned)total, (unsigned long)size);
+        return ESP_FAIL;
+    }
+    *crc = c;
+    return ESP_OK;
+}
+
+esp_err_t contacts_sync_self_song(void)
+{
+    contacts_recover_file(SELF_JSON);
+    static char json[PROFILE_JSON_MAX + 1];
+    if (contacts_read_text(SELF_JSON, json, sizeof(json)) < 0)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+    static contact_t c;  // 4.8 KB: not on the stack
+    memset(&c, 0, sizeof(c));
+    cJSON *root = cJSON_Parse(json);
+    if (!cJSON_IsObject(root) || contacts_parse_profile(json, &c) != ESP_OK)
+    {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    struct stat st;
+    const bool  file = stat(SELF_SONG, &st) == 0 && st.st_size > 0;
+    const bool  listed = cJSON_HasObjectItem(root, "song");
+    bool        change = false;
+    bool        added = false;
+    esp_err_t   err = ESP_OK;
+    if (!file || st.st_size > CONTACT_SONG_MAX)
+    {
+        if (file)
+        {
+            ESP_LOGW(TAG, "Own song.mp3 is %ld bytes, over %d: not in the profile",
+                     (long)st.st_size, CONTACT_SONG_MAX);
+        }
+        if (listed)
+        {
+            cJSON_DeleteItemFromObjectCaseSensitive(root, "song");
+            change = true;
+        }
+    }
+    else if (c.song.size != (uint32_t)st.st_size)
+    {
+        // A new file. One of the same size is taken as the same song: the
+        // crc32 of every boot would cost seconds.
+        uint32_t crc = 0;
+        err = file_crc32(SELF_SONG, (uint32_t)st.st_size, &crc);
+        if (err == ESP_OK)
+        {
+            char hex[9];
+            snprintf(hex, sizeof(hex), "%08lx", (unsigned long)crc);
+            cJSON *song = cJSON_CreateObject();
+            cJSON_AddNumberToObject(song, "size", (double)st.st_size);
+            cJSON_AddStringToObject(song, "crc32", hex);
+            cJSON_DeleteItemFromObjectCaseSensitive(root, "song");
+            cJSON_AddItemToObject(root, "song", song);
+            change = added = true;
+            ESP_LOGI(TAG, "Own song: %ld bytes, crc32 %s", (long)st.st_size, hex);
+        }
+    }
+
+    if (err == ESP_OK && change)
+    {
+        char *text = cJSON_PrintUnformatted(root);
+        if (text && strlen(text) <= PROFILE_JSON_MAX)
+        {
+            err = contacts_write_atomic(SELF_JSON, text, strlen(text));
+        }
+        else
+        {
+            err = ESP_ERR_NO_MEM;
+        }
+        cJSON_free(text);
+        ESP_LOGI(TAG, "Own profile song %s: %s", added ? "updated" : "removed",
+                 esp_err_to_name(err));
+    }
+    cJSON_Delete(root);
     return err;
 }

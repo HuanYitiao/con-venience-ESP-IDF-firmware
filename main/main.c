@@ -292,6 +292,7 @@ void app_main(void)
             if (sd_ok)
             {
                 contacts_ensure_self_uuid(NULL, NULL);  // as the old firmware, at each boot
+                contacts_sync_self_song();              // a song.mp3 copied in by hand
                 contacts_list_friends();
                 // As the old firmware: without a name and an avatar there is
                 // nothing to show or send, so first-time setup comes first.

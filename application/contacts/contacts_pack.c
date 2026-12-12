@@ -133,7 +133,7 @@ esp_err_t contacts_unpack_friend(const uint8_t *data, size_t len, char uuid[CONT
         return ESP_ERR_INVALID_SIZE;
     }
 
-    esp_err_t err = contacts_save_friend(peer.uuid, json, json_len, avatar, avatar_len);
+    esp_err_t err = contacts_save_friend(peer.uuid, json, json_len, avatar, avatar_len, &peer.song);
     if (err != ESP_OK)
     {
         return err;
