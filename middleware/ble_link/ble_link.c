@@ -5,6 +5,7 @@
 
 #include "ble_link_priv.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -36,6 +37,17 @@ static const char *TAG = "ble_link";
 #define DATA_LEN_OCTETS 251
 #define DATA_LEN_TIME_US 2120
 
+// The link runs fast from the start: 7.5 ms interval (units of 1.25 ms)
+// and 2M PHY. The protocol is one GATT operation at a time, so the interval
+// sets the pace: with the stack's default (30-50 ms) each one took ~100 ms,
+// the profiles 6.4 s; at 15 ms 2.0 s. Given a range, the controller took
+// its top. A peer that refuses (the old firmware may) keeps what it has.
+#define FAST_ITVL_MIN 6
+#define FAST_ITVL_MAX 6
+#define FAST_SUPERVISION 400  // 4 s, units of 10 ms
+#define FAST_CE_MIN 0x0010
+#define FAST_CE_MAX 0x0300
+
 #define CLIENT_TASK_STACK 6144  // the file phase reads and writes the card
 #define FILE_TASK_STACK 6144
 #define CLIENT_TASK_PRIO 5
@@ -62,6 +74,7 @@ static volatile bool      busy;
 static volatile bool      finished;
 volatile bool             ble_link_stop_requested;
 static volatile bool      connected;
+static int64_t            t_connected;  // for the profile time in the log
 volatile uint16_t         ble_link_conn = BLE_HS_CONN_HANDLE_NONE;
 static ble_link_role_t    role;
 static ble_link_done_cb_t done_cb;
@@ -174,7 +187,9 @@ static void finish(bool success)
     }
     else if (!profile_reported)
     {
-        ESP_LOGI(TAG, "%s, received %u bytes", success ? "Done" : "Failed", (unsigned)rx_len);
+        ESP_LOGI(TAG, "%s, received %u bytes, %lld ms after connecting",
+                 success ? "Done" : "Failed", (unsigned)rx_len,
+                 t_connected ? (esp_timer_get_time() - t_connected) / 1000 : 0);
         if (done_cb)
         {
             done_cb(success, rx_buf, rx_len);
@@ -195,7 +210,8 @@ static void finish(bool success)
 static void report_profile(void)
 {
     profile_reported = true;
-    ESP_LOGI(TAG, "Profile received, %u bytes; files next", (unsigned)rx_len);
+    ESP_LOGI(TAG, "Profile received, %u bytes, %lld ms after connecting; files next",
+             (unsigned)rx_len, (esp_timer_get_time() - t_connected) / 1000);
     if (!ble_link_stop_requested && done_cb)
     {
         done_cb(true, rx_buf, rx_len);
@@ -380,6 +396,19 @@ static void server_on_connect(uint16_t conn)
     ble_link_conn = conn;
     connected = true;
     ESP_LOGI(TAG, "Server: peer connected");
+    // The client chose the interval: ask for a fast one (an old-firmware
+    // client may refuse).
+    const struct ble_gap_upd_params params = {
+        .itvl_min = FAST_ITVL_MIN,
+        .itvl_max = FAST_ITVL_MAX,
+        .latency = 0,
+        .supervision_timeout = FAST_SUPERVISION,
+        .min_ce_len = FAST_CE_MIN,
+        .max_ce_len = FAST_CE_MAX,
+    };
+    ble_gap_update_params(conn, &params);
+    ble_gap_set_prefered_le_phy(conn, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK,
+                                BLE_GAP_LE_PHY_CODED_ANY);
 }
 
 // ── Client steps (run in the client task, completed by callbacks) ───────
@@ -496,7 +525,18 @@ static int client_read(void)
 
 static bool client_connect(void)
 {
-    int rc = ble_gap_connect(own_addr_type, &peer_addr, CONNECT_TIMEOUT_MS, NULL, gap_event, NULL);
+    const struct ble_gap_conn_params params = {
+        .scan_itvl = 0x0010,  // the stack's defaults, 10 ms
+        .scan_window = 0x0010,
+        .itvl_min = FAST_ITVL_MIN,
+        .itvl_max = FAST_ITVL_MAX,
+        .latency = 0,
+        .supervision_timeout = FAST_SUPERVISION,
+        .min_ce_len = FAST_CE_MIN,
+        .max_ce_len = FAST_CE_MAX,
+    };
+    int rc =
+        ble_gap_connect(own_addr_type, &peer_addr, CONNECT_TIMEOUT_MS, &params, gap_event, NULL);
     if (rc != 0)
     {
         ESP_LOGW(TAG, "Client: connect failed to start: %d", rc);
@@ -515,6 +555,8 @@ static bool client_connect(void)
     }
 
     ble_gap_set_data_len(ble_link_conn, DATA_LEN_OCTETS, DATA_LEN_TIME_US);
+    ble_gap_set_prefered_le_phy(ble_link_conn, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK,
+                                BLE_GAP_LE_PHY_CODED_ANY);
     rc = ble_gattc_exchange_mtu(ble_link_conn, on_mtu, NULL);
     if (rc == 0)
     {
@@ -642,6 +684,16 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     switch (event->type)
     {
         case BLE_GAP_EVENT_CONNECT:
+            if (event->connect.status == 0)
+            {
+                t_connected = esp_timer_get_time();
+                struct ble_gap_conn_desc desc;
+                if (ble_gap_conn_find(event->connect.conn_handle, &desc) == 0)
+                {
+                    ESP_LOGI(TAG, "Connected, interval %u.%02u ms", desc.conn_itvl * 5 / 4,
+                             desc.conn_itvl * 125 % 100);
+                }
+            }
             if (role == BLE_LINK_SERVER)
             {
                 if (event->connect.status == 0)
@@ -696,6 +748,23 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
         case BLE_GAP_EVENT_MTU:
             ESP_LOGI(TAG, "MTU %u", event->mtu.value);
+            return 0;
+
+        case BLE_GAP_EVENT_CONN_UPDATE:
+        {
+            struct ble_gap_conn_desc desc;
+            if (ble_gap_conn_find(event->conn_update.conn_handle, &desc) == 0)
+            {
+                ESP_LOGI(TAG, "Interval now %u.%02u ms (status %d)", desc.conn_itvl * 5 / 4,
+                         desc.conn_itvl * 125 % 100, event->conn_update.status);
+            }
+            return 0;
+        }
+
+        case BLE_GAP_EVENT_PHY_UPDATE_COMPLETE:
+            ESP_LOGI(TAG, "PHY %s (status %d)",
+                     event->phy_updated.tx_phy == BLE_GAP_LE_PHY_2M ? "2M" : "1M",
+                     event->phy_updated.status);
             return 0;
 
         default:
