@@ -23,6 +23,8 @@ void hw_test_run(bool display_ok)
     test_contacts_run();
 #elif HW_TEST == HW_TEST_MUSIC
     test_music_run(display_ok);
+#elif HW_TEST == HW_TEST_BLE_FILE
+    test_ble_file_run(display_ok);
 #endif
     (void)display_ok;
 }

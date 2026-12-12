@@ -47,3 +47,13 @@ CONFIG_LV_LOG_PRINTF=y
 # CONFIG_LV_BUILD_DEMOS is not set
 # QR codes for the Wi-Fi setup and profile link pages.
 CONFIG_LV_USE_QRCODE=y
+
+# BLE file transfer (HW_TEST_BLE_FILE, and later sending songs): one L2CAP
+# CoC channel with 8 KB SDUs, ~100 KB/s over 2M PHY between two boards. The
+# CoC MPS is MSYS_1 block size - 8: 255 gives 247, which with the 4 byte
+# L2CAP header fills one 251 byte LE data PDU (128 gave 120). The sender
+# holds MSYS blocks for every frame of one SDU at once (~2 per frame, 34
+# frames for 8 KB), hence the count. About 15 KB more heap than before.
+CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=1
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE=255
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=80

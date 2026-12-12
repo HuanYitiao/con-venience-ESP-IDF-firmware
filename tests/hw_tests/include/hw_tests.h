@@ -36,6 +36,13 @@
 // stereo; stereo is mixed down), decoded by esp_audio_codec. UP/DOWN volume,
 // PAIR or RIGHT next file. Logs bitrate, card and decoder load, underruns.
 #define HW_TEST_MUSIC 9
+// Experiment: file transfer over a BLE L2CAP channel between two boards
+// (the full device and/or the test rig, which has no MCP23017). Touch, then
+// the higher address sends /ble_test.mp3 (or 1 MB of generated data) in
+// 8 KB SDUs, three rounds: 2M PHY discarded, 2M PHY to card, 1M PHY to
+// card; then the lower address sends the same back. Logs KB/s and CRC per
+// round and the LE data length.
+#define HW_TEST_BLE_FILE 10
 
 #define HW_TEST HW_TEST_NONE
 
