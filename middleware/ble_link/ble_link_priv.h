@@ -12,6 +12,7 @@ extern volatile bool     ble_link_stop_requested;
 extern volatile uint16_t ble_link_conn;  // BLE_HS_CONN_HANDLE_NONE when down
 
 // Once, after the host is up: the L2CAP server and the buffers.
+// The channel's server, and once its semaphores; again after ble_link_on().
 int ble_file_init(void);
 
 // Before a link that will do files: clears what an earlier one left.

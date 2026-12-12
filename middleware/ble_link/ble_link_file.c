@@ -629,6 +629,11 @@ bool ble_file_progress(uint32_t *sent, uint32_t *received)
 
 int ble_file_init(void)
 {
+    if (chan_up)
+    {
+        // Again after ble_link_on(): only the server is new.
+        return ble_l2cap_create_server(BLE_LINK_FILE_PSM, SDU_MTU, on_l2cap, NULL);
+    }
     chan_up = xSemaphoreCreateBinary();
     got_offer = xSemaphoreCreateBinary();
     got_answer = xSemaphoreCreateBinary();
