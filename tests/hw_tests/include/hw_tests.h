@@ -43,6 +43,11 @@
 // card; then the lower address sends the same back. Logs KB/s and CRC per
 // round and the LE data length.
 #define HW_TEST_BLE_FILE 10
+// Pairing peer, for the test rig: pairs with the device through the pairing
+// module (profile, then the songs) in a loop and logs contact, profile and
+// song times, and the friend's song as saved. Needs /self_profile on the
+// rig's card (name, avatar.bin, song.mp3 to send one).
+#define HW_TEST_PAIR_PEER 11
 
 #define HW_TEST HW_TEST_NONE
 

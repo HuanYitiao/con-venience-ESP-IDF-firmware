@@ -140,13 +140,18 @@ void ui_pairing_transfer_update(int percent)
 
 static void on_transfer_delete(lv_event_t *e)
 {
-    transfer_pct = NULL;
+    // The song page replaces the profile page: the old one goes after the
+    // new one is up, and must not clear the new one's label.
+    if (lv_event_get_target(e) == transfer_pct)
+    {
+        transfer_pct = NULL;
+    }
 }
 
-void ui_show_pairing_transfer(int percent)
+void ui_show_pairing_transfer(const char *title, int percent)
 {
     lv_obj_t *scr = ui_screen_create();
-    ui_centered_label(scr, UI_FONT_LARGE, 26, "Receiving");
+    ui_centered_label(scr, UI_FONT_LARGE, 26, title);
     transfer_pct = ui_centered_label(scr, UI_FONT_LARGE, 48, "");
     lv_obj_add_event_cb(transfer_pct, on_transfer_delete, LV_EVENT_DELETE, NULL);
 

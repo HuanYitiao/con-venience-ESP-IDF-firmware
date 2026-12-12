@@ -4,6 +4,7 @@
 // (from a newer peer) are kept in the friend's copy.
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "contacts.h"
@@ -145,4 +146,33 @@ esp_err_t contacts_unpack_friend(const uint8_t *data, size_t len, char uuid[CONT
         memcpy(uuid, peer.uuid, CONTACT_UUID_LEN);
     }
     return ESP_OK;
+}
+
+void contacts_package_song(const uint8_t *data, size_t len, contact_song_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (len < HEADER_LEN)
+    {
+        return;
+    }
+    uint32_t json_len =
+        ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) | ((uint32_t)data[2] << 8) | data[3];
+    if (json_len == 0 || json_len > PROFILE_JSON_MAX || json_len > len - HEADER_LEN)
+    {
+        return;
+    }
+    // From the heap, for a moment: static memory is short (the player).
+    char      *json = malloc(json_len + 1);
+    contact_t *c = calloc(1, sizeof(*c));  // 4.8 KB
+    if (json && c)
+    {
+        memcpy(json, data + HEADER_LEN, json_len);
+        json[json_len] = '\0';
+        if (contacts_parse_profile(json, c) == ESP_OK)
+        {
+            *out = c->song;
+        }
+    }
+    free(c);
+    free(json);
 }

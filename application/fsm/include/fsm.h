@@ -26,7 +26,7 @@ typedef enum
     FSM_RESETTING,       // profile archived, reboot follows
     FSM_PAIRING,         // waiting for contact (ACOM)
     FSM_CONNECTING,      // BLE link coming up
-    FSM_TRANSFER,        // BLE transfer, with progress
+    FSM_TRANSFER,        // BLE transfer, with progress: the profile, then the song
     FSM_PEER_CARD,       // the friend just paired, for a while
     FSM_NO_SD,           // no card: nothing works
     FSM_LOW_BATTERY,     // warning, then off without a timer wake
@@ -40,14 +40,16 @@ typedef enum
 // Events from other tasks.
 typedef enum
 {
-    FSM_EV_TIMEOUT,      // internal: the state's timer (arg: its generation)
-    FSM_EV_TICK,         // internal: once a second on the clock and Wi-Fi pages
-    FSM_EV_PAIR_CONTACT,   // internal: ACOM got the peer, BLE starts
-    FSM_EV_PAIR_PROGRESS,  // internal: arg percent, -1 without a total
-    FSM_EV_PAIR_DONE,      // internal: arg 1 the peer's profile arrived, 0 failed
-    FSM_EV_IDLE,           // supervisor: no use for fsm_idle_limit_ms()
-    FSM_EV_BATTERY_LOW,    // supervisor: three low readings in a row
-    FSM_EV_SONG_DONE,      // internal: the profile song stopped (arg: its generation)
+    FSM_EV_TIMEOUT,             // internal: the state's timer (arg: its generation)
+    FSM_EV_TICK,                // internal: once a second on the clock and Wi-Fi pages
+    FSM_EV_PAIR_CONTACT,        // internal: ACOM got the peer, BLE starts
+    FSM_EV_PAIR_PROGRESS,       // internal: arg percent, -1 without a total
+    FSM_EV_PAIR_DONE,           // internal: arg 1 the peer's profile arrived, 0 failed
+    FSM_EV_PAIR_SONG_PROGRESS,  // internal: arg percent of the songs, -1 without a total
+    FSM_EV_PAIR_SONG_DONE,      // internal: the songs are over (arg 1: the peer's arrived)
+    FSM_EV_IDLE,                // supervisor: no use for fsm_idle_limit_ms()
+    FSM_EV_BATTERY_LOW,         // supervisor: three low readings in a row
+    FSM_EV_SONG_DONE,           // internal: the profile song stopped (arg: its generation)
 } fsm_event_t;
 
 typedef struct

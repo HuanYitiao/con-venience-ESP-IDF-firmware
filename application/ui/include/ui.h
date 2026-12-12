@@ -155,7 +155,7 @@ void ui_show_wifi_setup(const ui_wifi_setup_t *setup);
 // no total known yet ("...").
 void ui_show_pairing_wait(const contact_t *self);
 void ui_show_pairing_connecting(const contact_t *self);
-void ui_show_pairing_transfer(int percent);
+void ui_show_pairing_transfer(const char *title, int percent);  // percent -1: unknown
 void ui_pairing_transfer_update(int percent);  // the transfer page must be on screen
 
 // A title and one line, centered (e.g. "Profile reset", "Rebooting...").

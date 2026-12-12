@@ -19,3 +19,4 @@ void test_contacts_run(void);
 void test_music_run(bool display_ok);
 void test_music_on_button(button_id_t id, button_action_t action);
 void test_ble_file_run(bool display_ok);
+void test_pair_peer_run(bool display_ok);

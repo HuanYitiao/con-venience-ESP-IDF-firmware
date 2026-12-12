@@ -25,6 +25,8 @@ void hw_test_run(bool display_ok)
     test_music_run(display_ok);
 #elif HW_TEST == HW_TEST_BLE_FILE
     test_ble_file_run(display_ok);
+#elif HW_TEST == HW_TEST_PAIR_PEER
+    test_pair_peer_run(display_ok);
 #endif
     (void)display_ok;
 }

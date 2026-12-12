@@ -1,4 +1,5 @@
-// Pairing: ACOM until contact, then one BLE transfer each way. Runs in the
+// Pairing: ACOM until contact, then one BLE transfer each way (the profiles,
+// then on the same link the songs). Runs in the
 // driver tasks (ACOM, BLE) and an esp_timer for the progress; the caller
 // hears about it through its callback and saves the result in its own task.
 //
@@ -8,7 +9,9 @@
 
 #include "pairing.h"
 
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "acom.h"
 #include "ble_link.h"
@@ -37,6 +40,15 @@ static size_t         pack_len;
 static const uint8_t *received;  // ble_link's memory, valid until its next start
 static size_t         received_len;
 static int            last_percent;
+
+// Song phase: from the profile's DONE to SONG_DONE. song_total is both
+// songs' bytes once pairing_save() knows the peer's (0 until then).
+static uint32_t                own_song_size;
+static volatile bool           song_phase;
+static volatile uint32_t       song_total;
+static ble_link_files_result_t song_result;
+static bool                    song_ready;  // song_result is the peer's song, unsaved
+static char                    saved_uuid[CONTACT_UUID_LEN];
 
 static void on_ble(bool success, const uint8_t *data, size_t len);
 
@@ -84,8 +96,34 @@ static void on_acom(acom_result_t result, const uint8_t addr[6], uint8_t type)
     }
 }
 
+static void song_progress(void)
+{
+    uint32_t sent = 0, received = 0;
+    if (!ble_link_files_progress(&sent, &received))
+    {
+        return;  // channel not up yet, or done
+    }
+    uint32_t total = song_total;
+    int      percent = -1;
+    if (total > 0)
+    {
+        uint32_t done = sent + received;
+        percent = done >= total ? 100 : (int)((uint64_t)done * 100 / total);
+    }
+    if (percent != last_percent)
+    {
+        last_percent = percent;
+        notify(PAIRING_EV_SONG_PROGRESS, percent);
+    }
+}
+
 static void on_progress(void *arg)
 {
+    if (song_phase)
+    {
+        song_progress();
+        return;
+    }
     uint16_t        done = 0, total = 0;
     ble_link_prog_t p = ble_link_progress(&done, &total);
     int             percent;
@@ -110,7 +148,6 @@ static void on_progress(void *arg)
 
 static void on_ble(bool success, const uint8_t *data, size_t len)
 {
-    esp_timer_stop(progress_timer);
     xSemaphoreTake(lock, portMAX_DELAY);
     bool report = active;
     if (report)
@@ -118,11 +155,41 @@ static void on_ble(bool success, const uint8_t *data, size_t len)
         received = success ? data : NULL;
         received_len = success ? len : 0;
     }
+    if (success && len > 0)
+    {
+        song_phase = true;  // the songs follow; the timer goes on for them
+        last_percent = -2;
+    }
+    else
+    {
+        esp_timer_stop(progress_timer);
+    }
     xSemaphoreGive(lock);
     ESP_LOGI(TAG, "BLE %s, %u bytes", success ? "done" : "failed", (unsigned)len);
     if (report)
     {
         notify(PAIRING_EV_DONE, success && len > 0);
+    }
+}
+
+static void on_files(const ble_link_files_result_t *result)
+{
+    esp_timer_stop(progress_timer);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool report = active && song_phase;
+    song_phase = false;
+    if (report)
+    {
+        song_result = *result;
+        song_ready = result->received;
+    }
+    xSemaphoreGive(lock);
+    ESP_LOGI(TAG, "Songs: peer %s, ours %s, theirs %s (%u bytes)",
+             result->peer_files ? "new" : "old/none", result->sent ? "sent" : "not sent",
+             result->received ? "received" : "not received", (unsigned)result->recv_size);
+    if (report)
+    {
+        notify(PAIRING_EV_SONG_DONE, result->received);
     }
 }
 
@@ -153,7 +220,7 @@ esp_err_t pairing_init(void)
     return err;
 }
 
-esp_err_t pairing_start(pairing_cb_t cb)
+esp_err_t pairing_start(const char *own_song, pairing_cb_t cb)
 {
     if (!lock || !cb)
     {
@@ -167,10 +234,23 @@ esp_err_t pairing_start(pairing_cb_t cb)
         return err == ESP_ERR_NOT_FOUND ? ESP_ERR_INVALID_STATE : err;
     }
 
+    struct stat st;
+    own_song_size = own_song && stat(own_song, &st) == 0 ? (uint32_t)st.st_size : 0;
+    err = ble_link_set_files(own_song_size ? own_song : NULL, CONTACTS_SONG_RX_TMP,
+                             CONTACT_SONG_MAX, on_files);
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
     xSemaphoreTake(lock, portMAX_DELAY);
     notify = cb;
     received = NULL;
     received_len = 0;
+    song_phase = false;
+    song_total = 0;
+    song_ready = false;
+    saved_uuid[0] = '\0';
     active = true;
     err = acom_start(own, own_type, on_acom);
     if (err != ESP_OK)
@@ -191,6 +271,7 @@ void pairing_stop(void)
     xSemaphoreTake(lock, portMAX_DELAY);
     bool was_active = active;
     active = false;
+    song_phase = false;
     xSemaphoreGive(lock);
     if (!was_active)
     {
@@ -213,6 +294,9 @@ int pairing_save(void)
     {
         return -1;
     }
+    // The peer's song size, for the song progress.
+    static contact_song_t song;
+    contacts_package_song(data, len, &song);
     char      uuid[CONTACT_UUID_LEN];
     esp_err_t err = contacts_unpack_friend(data, len, uuid);
     if (err != ESP_OK)
@@ -220,5 +304,35 @@ int pairing_save(void)
         ESP_LOGW(TAG, "Peer profile not saved: %s", esp_err_to_name(err));
         return -1;
     }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    memcpy(saved_uuid, uuid, sizeof(saved_uuid));
+    song_total = own_song_size + (song.size <= CONTACT_SONG_MAX ? song.size : 0);
+    xSemaphoreGive(lock);
     return contacts_find_friend(uuid);
+}
+
+bool pairing_save_song(void)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool                    ready = song_ready && saved_uuid[0];
+    ble_link_files_result_t r = song_result;
+    char                    uuid[CONTACT_UUID_LEN];
+    memcpy(uuid, saved_uuid, sizeof(uuid));
+    song_ready = false;
+    xSemaphoreGive(lock);
+    if (!ready)
+    {
+        remove(CONTACTS_SONG_RX_TMP);  // nothing, or a song without its profile
+        return false;
+    }
+    esp_err_t err =
+        contacts_install_friend_song(uuid, CONTACTS_SONG_RX_TMP, r.recv_size, r.recv_crc);
+    if (err != ESP_OK)
+    {
+        ESP_LOGW(TAG, "Peer song not saved: %s", esp_err_to_name(err));
+        remove(CONTACTS_SONG_RX_TMP);
+        return false;
+    }
+    ESP_LOGI(TAG, "Peer song saved, %u bytes", (unsigned)r.recv_size);
+    return true;
 }

@@ -96,6 +96,9 @@ static bool home_qr;  // home shows the own first link as a QR code
 // as the old firmware.
 static fsm_state_t pair_back;
 
+// The friend just saved while the songs go on (-1: the profile phase).
+static int pair_friend = -1;
+
 // The contact on the profile pages, and where LEFT on its card goes.
 static const contact_t *profile;
 static fsm_state_t      profile_back;
@@ -534,6 +537,12 @@ static void on_pairing(pairing_event_t event, int arg)
         case PAIRING_EV_DONE:
             fsm_post(FSM_EV_PAIR_DONE, arg);
             break;
+        case PAIRING_EV_SONG_PROGRESS:
+            fsm_post(FSM_EV_PAIR_SONG_PROGRESS, arg);
+            break;
+        case PAIRING_EV_SONG_DONE:
+            fsm_post(FSM_EV_PAIR_SONG_DONE, arg);
+            break;
     }
 }
 
@@ -655,7 +664,10 @@ static void enter(fsm_state_t next, int arg)
         }
         case FSM_PAIRING:
         {
-            esp_err_t err = pairing_start(on_pairing);
+            char song[CONTACTS_PATH_MAX];
+            pair_friend = -1;
+            esp_err_t err =
+                pairing_start(contacts_song_path(cfg.self, true, song) ? song : NULL, on_pairing);
             if (err != ESP_OK)
             {
                 ESP_LOGW(TAG, "Pairing start failed: %s", esp_err_to_name(err));
@@ -674,7 +686,7 @@ static void enter(fsm_state_t next, int arg)
             start_timeout(CONNECTING_MS);
             return;  // once BLE runs it runs to the end, as the old firmware
         case FSM_TRANSFER:
-            ui_show_pairing_transfer(arg);
+            ui_show_pairing_transfer(pair_friend >= 0 ? "Song" : "Receiving", arg);
             return;
         case FSM_PEER_CARD:
             load_friend(arg);
@@ -811,7 +823,7 @@ static void handle(fsm_event_t event, int arg)
             {
                 enter(FSM_TRANSFER, arg);
             }
-            else if (state == FSM_TRANSFER)
+            else if (state == FSM_TRANSFER && pair_friend < 0)
             {
                 ui_pairing_transfer_update(arg);
             }
@@ -824,8 +836,27 @@ static void handle(fsm_event_t event, int arg)
                 if (index < 0)
                 {
                     ESP_LOGW(TAG, "Pairing failed");
+                    enter(FSM_HOME, 0);
+                    break;
                 }
-                enter(index >= 0 ? FSM_PEER_CARD : FSM_HOME, index);
+                // Saved; the songs follow on the same link (SONG_DONE).
+                pair_friend = index;
+                enter(FSM_TRANSFER, -1);
+            }
+            break;
+        case FSM_EV_PAIR_SONG_PROGRESS:
+            if (state == FSM_TRANSFER && pair_friend >= 0)
+            {
+                ui_pairing_transfer_update(arg);
+            }
+            break;
+        case FSM_EV_PAIR_SONG_DONE:
+            if (state == FSM_TRANSFER && pair_friend >= 0)
+            {
+                pairing_save_song();  // also clears a partial one
+                int index = pair_friend;
+                pair_friend = -1;
+                enter(FSM_PEER_CARD, index);
             }
             break;
     }
