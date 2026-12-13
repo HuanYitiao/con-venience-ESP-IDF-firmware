@@ -151,6 +151,13 @@ static void app_confirm(void)
         esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
         ESP_LOGI(TAG, "New firmware in %s marked valid: %s", running->label, esp_err_to_name(err));
     }
+    // Kept until an update into that partition succeeds.
+    const esp_partition_t *invalid = esp_ota_get_last_invalid_partition();
+    if (invalid)
+    {
+        ESP_LOGW(TAG, "Firmware in %s did not start: rolled back to %s", invalid->label,
+                 running->label);
+    }
 }
 
 // +3.3V_PERIPH, then the SPI bus (driving it into an unpowered SD card would
