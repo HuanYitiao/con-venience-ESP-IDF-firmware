@@ -14,6 +14,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "pcf85063a.h"
+#include "portal_ota.h"
 #include "portal_pages.h"
 #include "sdcard.h"
 #include "wifi_ap.h"
@@ -138,6 +139,14 @@ static esp_err_t get_settime(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, portal_settime_page, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t get_update(httpd_req_t *req)
+{
+    wifi_ap_touch();
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, portal_update_page, HTTPD_RESP_USE_STRLEN);
 }
 
 // ── Request bodies ───────────────────────────────────────
@@ -515,6 +524,9 @@ static const httpd_uri_t routes[] = {
     {.uri = "/song", .method = HTTP_DELETE, .handler = delete_song},
     {.uri = "/settime", .method = HTTP_GET, .handler = get_settime},
     {.uri = "/settime", .method = HTTP_POST, .handler = post_settime},
+    {.uri = "/update", .method = HTTP_GET, .handler = get_update},
+    {.uri = "/version", .method = HTTP_GET, .handler = portal_ota_get_version},
+    {.uri = "/ota", .method = HTTP_POST, .handler = portal_ota_post},
 };
 
 esp_err_t portal_start(void)
