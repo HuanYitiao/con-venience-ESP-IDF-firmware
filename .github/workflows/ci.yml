@@ -4,6 +4,11 @@ name: CI
 # (v1.0.0, v1.1.0, ...) also makes a draft GitHub release with the
 # binaries and puts that build on the web flasher (GitHub Pages).
 #
+# Two images per build: con-venience-<version>.bin is the whole flash
+# (bootloader, partition table, app) for the web flasher or esptool at
+# 0x0; con-venience-<version>-ota.bin is the app alone, for the device's
+# Update Firmware page (which refuses the whole-flash image).
+#
 # Tag with a message, which becomes the release title next to the
 # version: git tag -a v1.0.0 -m "Arctic Fox". x.0 tags are releases,
 # the others test builds, marked as pre-releases.
@@ -57,6 +62,7 @@ jobs:
           version=$(cat version.txt)
           mkdir dist
           sudo cp build/merged.bin "dist/con-venience-$version.bin"
+          sudo cp build/con-venience.bin "dist/con-venience-$version-ota.bin"
           sudo cp build/con-venience.elf "dist/con-venience-$version.elf"
           sudo chown -R "$(id -u)" dist
           echo "$version" > dist/version.txt
