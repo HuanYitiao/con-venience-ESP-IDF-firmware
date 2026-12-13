@@ -46,6 +46,8 @@ static const char *TAG = "fsm";
 #define IDLE_MS (60 * 1000)
 #define IDLE_WIFI_MS (5 * 60 * 1000)
 #define LOW_BATTERY_MS 5000
+// After a firmware update: time for the page's answer to reach the phone.
+#define OTA_RESTART_MS 2000
 #define QUEUE_LEN 16
 #define SETTINGS_NVS_NAMESPACE "settings"
 #define VOLUME_NVS_KEY "volume"
@@ -114,7 +116,11 @@ static contact_t   friend_contact;  // 4.8 KB: not on the stack
 static int         friend_focus;
 static const char *friend_names[CONTACTS_FRIENDS_MAX];
 
-static int  wifi_step;  // 1 join the AP, 2 open the page, 3 saved
+// Wi-Fi steps past the page's three: a firmware update is coming in (no
+// keys), then it is in place and a restart follows.
+#define WIFI_UPDATING 4
+#define WIFI_RESTARTING 5
+static int  wifi_step;  // 1 join the AP, 2 open the page, 3 saved; or the above
 static char wifi_saved_id[CONTACT_UUID_LEN];
 // First-time setup: no own profile on the card. Wi-Fi setup cannot be left
 // until one is saved, as the old firmware (which then needed a reboot).
@@ -447,6 +453,10 @@ static void page_keys(button_id_t id, button_action_t action)
             }
             break;
         case FSM_WIFI_SETUP:
+            if (wifi_step >= WIFI_UPDATING)
+            {
+                break;  // leaving would stop the portal mid-update
+            }
             if (left && provisioning && wifi_step == 3)
             {
                 provisioning = false;
@@ -491,9 +501,9 @@ static bool pair_keys(button_id_t id, button_action_t action)
             enter(FSM_HOME, 0);
             return true;
         case FSM_WIFI_SETUP:
-            if (provisioning)
+            if (provisioning || wifi_step >= WIFI_UPDATING)
             {
-                return false;  // first-time setup cannot be left
+                return false;  // first-time setup and an update cannot be left
             }
             // Not itself: coming back would start the portal (and a new
             // password) again.
@@ -729,6 +739,13 @@ static void on_timeout(void)
         case FSM_RESETTING:
             esp_restart();
             break;
+        case FSM_WIFI_SETUP:
+            if (wifi_step == WIFI_RESTARTING)
+            {
+                ESP_LOGI(TAG, "Restarting into the new firmware");
+                esp_restart();
+            }
+            break;
         case FSM_LOW_BATTERY:
             // No timer wake: a button wake only shows the warning again.
             ESP_LOGI(TAG, "Switching off, battery low");
@@ -754,6 +771,36 @@ static void on_tick_event(void)
     }
     else if (state == FSM_WIFI_SETUP)
     {
+        int                percent;
+        portal_ota_state_t ota = portal_ota(&percent);
+        if (wifi_step == WIFI_RESTARTING)
+        {
+            return;
+        }
+        if (ota == PORTAL_OTA_DONE)
+        {
+            wifi_step = WIFI_RESTARTING;
+            ui_show_message("Update done", "Restarting...");
+            start_timeout(OTA_RESTART_MS);
+            return;
+        }
+        if (ota == PORTAL_OTA_RUNNING)
+        {
+            if (wifi_step != WIFI_UPDATING)
+            {
+                wifi_step = WIFI_UPDATING;
+                ui_show_pairing_transfer("Updating", percent);
+            }
+            else
+            {
+                ui_pairing_transfer_update(percent);
+            }
+            return;
+        }
+        if (wifi_step == WIFI_UPDATING)
+        {
+            wifi_step = 0;  // failed: back to the step it is at
+        }
         if (wifi_step == 3)
         {
             return;  // saved: stays until LEFT
@@ -797,7 +844,8 @@ static void handle(fsm_event_t event, int arg)
             // As the old firmware: not in the middle of pairing, a delete or
             // the reset; the next reading catches it after.
             if (!is_pairing(state) && state != FSM_DELETED && state != FSM_RESETTING
-                && state != FSM_LOW_BATTERY && state != FSM_STANDBY)
+                && state != FSM_LOW_BATTERY && state != FSM_STANDBY
+                && !(state == FSM_WIFI_SETUP && wifi_step >= WIFI_UPDATING))
             {
                 enter(FSM_LOW_BATTERY, 0);
             }
@@ -912,7 +960,7 @@ uint32_t fsm_idle_limit_ms(void)
         case FSM_NO_SD:
             return IDLE_MS;
         case FSM_WIFI_SETUP:
-            return IDLE_WIFI_MS;
+            return wifi_step >= WIFI_UPDATING ? 0 : IDLE_WIFI_MS;
         default:
             return 0;  // pairing and the peer's card time out by themselves
     }
