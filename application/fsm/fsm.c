@@ -415,6 +415,18 @@ static const ui_links_actions_t links_actions = {
 
 // ── Buttons on pages without focus (LVGL task) ───────────
 
+// Leaving Wi-Fi setup restarts, as the old firmware did: Wi-Fi going down
+// and BLE coming back left the heap in pieces (93 KB free, no block of
+// 33 KB), too small for the player. The restart starts on the home page.
+static void wifi_exit(void)
+{
+    ESP_LOGI(TAG, "Leaving Wi-Fi setup: restart");
+    ui_show_message("Wi-Fi", "Restarting...");
+    ui_refresh_now();
+    portal_stop();
+    esp_restart();
+}
+
 static void page_keys(button_id_t id, button_action_t action)
 {
     const bool click = action == BUTTON_CLICK;
@@ -457,14 +469,9 @@ static void page_keys(button_id_t id, button_action_t action)
             {
                 break;  // leaving would stop the portal mid-update
             }
-            if (left && provisioning && wifi_step == 3)
+            if (left && (!provisioning || wifi_step == 3))
             {
-                provisioning = false;
-                enter(FSM_HOME, 0);
-            }
-            else if (left && !provisioning)
-            {
-                enter(FSM_MENU, 0);
+                wifi_exit();
             }
             break;
         case FSM_CLOCK:
@@ -501,15 +508,7 @@ static bool pair_keys(button_id_t id, button_action_t action)
             enter(FSM_HOME, 0);
             return true;
         case FSM_WIFI_SETUP:
-            if (provisioning || wifi_step >= WIFI_UPDATING)
-            {
-                return false;  // first-time setup and an update cannot be left
-            }
-            // Not itself: coming back would start the portal (and a new
-            // password) again.
-            pair_back = FSM_MENU;
-            enter(FSM_PAIRING, 0);
-            return true;
+            return false;  // pairing needs the restart that leaving makes
         case FSM_HOME:
         case FSM_MENU:
         case FSM_PROFILE:
