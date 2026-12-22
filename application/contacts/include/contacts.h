@@ -45,7 +45,10 @@ typedef struct
 // one the song goes by the owner's name (contacts_song_title). The description travels in the profile; the file goes
 // separately, and a receiver that already has a file of that size and crc32
 // keeps it.
-#define CONTACT_SONG_MAX (1024 * 1024)  // bytes; 2 min at 48 kbps mono is 720 KB
+// The portal page sends whole songs up to 6 min at 48 kbps mono (2.1 MB).
+// Firmware up to v2.0.0 takes 1 MB: it keeps the profile and skips a
+// larger song.
+#define CONTACT_SONG_MAX (3 * 1024 * 1024)  // bytes
 #define CONTACT_SONG_TITLE_LEN 64
 
 typedef struct
