@@ -57,8 +57,16 @@ typedef struct __attribute__((__packed__))
 } dns_answer_t;
 
 // DNS server handle
+// Stopping: started goes false and the task, which wakes every
+// DNS_RECV_TIMEOUT_MS, closes its socket and sets stopped. The example killed
+// the task inside recvfrom() instead, which left the socket bound to port 53:
+// every later start failed to bind and the leaked socket kept its memory.
+#define DNS_RECV_TIMEOUT_MS (200)
+#define DNS_STOP_WAIT_MS (2000)
+
 struct dns_server_handle {
-    bool started;
+    volatile bool started;
+    volatile bool stopped;
     TaskHandle_t task;
     int num_of_entries;
     dns_entry_pair_t entry[];
@@ -215,8 +223,13 @@ void dns_server_task(void *pvParameters)
         int err = bind(sock, (struct sockaddr *)&dest_addr, sizeof(dest_addr));
         if (err < 0) {
             ESP_LOGE(TAG, "Socket unable to bind: errno %d", errno);
+            close(sock);
+            vTaskDelay(pdMS_TO_TICKS(DNS_RECV_TIMEOUT_MS));
+            continue;
         }
         ESP_LOGI(TAG, "Socket bound, port %d", DNS_PORT);
+        const struct timeval timeout = {.tv_sec = 0, .tv_usec = DNS_RECV_TIMEOUT_MS * 1000};
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
         while (handle->started) {
             ESP_LOGI(TAG, "Waiting for data");
@@ -224,10 +237,15 @@ void dns_server_task(void *pvParameters)
             socklen_t socklen = sizeof(source_addr);
             int len = recvfrom(sock, rx_buffer, sizeof(rx_buffer) - 1, 0, (struct sockaddr *)&source_addr, &socklen);
 
+            // Nothing within the timeout: look at started again
+            if (len < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                continue;
+            }
             // Error occurred during receiving
             if (len < 0) {
                 ESP_LOGE(TAG, "recvfrom failed: errno %d", errno);
                 close(sock);
+                sock = -1;
                 break;
             }
             // Data received
@@ -259,11 +277,12 @@ void dns_server_task(void *pvParameters)
         }
 
         if (sock != -1) {
-            ESP_LOGE(TAG, "Shutting down socket");
+            ESP_LOGI(TAG, "Shutting down socket");
             shutdown(sock, 0);
             close(sock);
         }
     }
+    handle->stopped = true;  // the stopper frees handle after this
     vTaskDelete(NULL);
 }
 
@@ -284,7 +303,16 @@ void stop_dns_server(dns_server_handle_t handle)
 {
     if (handle) {
         handle->started = false;
-        vTaskDelete(handle->task);
+        for (int ms = 0; !handle->stopped && ms < DNS_STOP_WAIT_MS; ms += 10) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        if (!handle->stopped) {
+            // Stuck: kill it as the example did, and leak the handle it may
+            // still read rather than free it under it.
+            ESP_LOGE(TAG, "Task did not stop: killed");
+            vTaskDelete(handle->task);
+            return;
+        }
         free(handle);
     }
 }
