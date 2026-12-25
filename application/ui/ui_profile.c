@@ -105,6 +105,8 @@ void ui_show_links(const contact_t *c, int focus, const char *title, ui_song_t s
             // Fits: a title or a name, both shorter than the buffer.
             snprintf(song_title, sizeof(song_title), "%s", title ? title : "");
             song_label = lv_obj_get_child(row, 0);
+            lv_label_set_long_mode(song_label, LV_LABEL_LONG_MODE_SCROLL);
+            lv_obj_set_style_anim_duration(song_label, 3000, 0);
             ui_links_song_update(song);
         }
         if (i == focus)
