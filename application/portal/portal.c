@@ -434,7 +434,7 @@ static esp_err_t post_song(httpd_req_t *req)
     {
         ESP_LOGW(TAG, "Song of %u bytes refused", (unsigned)len);
         return reply(req, len ? "413 Payload Too Large" : "400 Bad Request", text,
-                     len ? "song over 1 MB" : "empty song");
+                     len ? "song over 3 MB" : "empty song");
     }
     // From the heap, only now: Wi-Fi, BLE and the display leave little.
     uint8_t *buf = malloc(SONG_CHUNK);

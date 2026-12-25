@@ -26,16 +26,19 @@
 
 static const char *TAG = "player";
 
-// ~0.5 s of mono 16 bit at 32 kHz, ~0.37 s at 44.1 kHz.
-#define STREAM_BYTES (32 * 1024)
+// ~0.37 s of mono 16 bit at 32 kHz. One block: after a Wi-Fi setup the
+// largest free one was down to exactly 32 KB, which the 32 KB buffer (plus
+// its header) no longer fit in.
+#define STREAM_BYTES (24 * 1024)
 // Playing starts once the stream is this full (or the file is all decoded).
 #define PREFILL_BYTES (STREAM_BYTES / 2)
 #define READ_BYTES 4096
 // One MP3 frame: 1152 samples x 2 channels x 16 bit. Grown if the decoder asks.
 #define PCM_BYTES (1152 * 2 * 2)
 #define WRITE_SAMPLES 512
-// The decoder needs a deep stack (esp_audio_codec's tests use ~20 KB).
-#define READER_STACK (20 * 1024)
+// Measured: a whole song left 19152 of 20 KB never used (1.3 KB used, card
+// reads and decoding included). 4 KB leaves room for an error log.
+#define READER_STACK 4096
 #define WRITER_STACK 3072
 // The writer above the reader and the rest of the firmware's tasks (buttons,
 // ACOM and BLE at 5): it only wakes to move a few hundred samples, but late
@@ -183,6 +186,9 @@ static void reader_task(void *arg)
         esp_audio_simple_dec_close(dec);
     }
     free(pcm);
+    // How much of READER_STACK the decoder really needs.
+    ESP_LOGI(TAG, "Reader stack: %u of %u bytes never used",
+             (unsigned)uxTaskGetStackHighWaterMark(NULL), (unsigned)READER_STACK);
     reader_done = true;
     vTaskDelete(NULL);
 }
@@ -352,7 +358,11 @@ esp_err_t player_play(const char *path, player_done_cb_t done, void *arg)
     xSemaphoreTake(lock, portMAX_DELAY);
     stop_locked();
 
-    esp_err_t err = ESP_OK;
+    esp_err_t   err = ESP_OK;
+    const char *step = "open";
+    // Before anything is taken: what a failure below had to work with.
+    const unsigned heap_free = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    const unsigned heap_block = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
     file = fopen(path, "rb");
     if (!file)
     {
@@ -361,14 +371,18 @@ esp_err_t player_play(const char *path, player_done_cb_t done, void *arg)
     }
     if (err == ESP_OK && !(stream = xStreamBufferCreate(STREAM_BYTES, 1)))
     {
+        step = "stream buffer";
         err = ESP_ERR_NO_MEM;
     }
     if (err == ESP_OK)
     {
+        step = "I2S";
         err = max98357a_init();
     }
     if (err != ESP_OK)
     {
+        ESP_LOGE(TAG, "Start failed at %s: %s; heap %u free, largest block %u", step,
+                 esp_err_to_name(err), heap_free, heap_block);
         if (stream)
         {
             vStreamBufferDelete(stream);
@@ -394,6 +408,7 @@ esp_err_t player_play(const char *path, player_done_cb_t done, void *arg)
 
     if (xTaskCreate(reader_task, "player_rd", READER_STACK, NULL, READER_PRIO, NULL) != pdPASS)
     {
+        step = "reader task";
         err = ESP_ERR_NO_MEM;
     }
     else if (xTaskCreate(writer_task, "player_wr", WRITER_STACK, NULL, WRITER_PRIO, NULL) != pdPASS)
@@ -404,10 +419,13 @@ esp_err_t player_play(const char *path, player_done_cb_t done, void *arg)
         {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
+        step = "writer task";
         err = ESP_ERR_NO_MEM;
     }
     if (err != ESP_OK)
     {
+        ESP_LOGE(TAG, "Start failed at %s; heap %u free, largest block %u", step, heap_free,
+                 heap_block);
         max98357a_deinit();
         vStreamBufferDelete(stream);
         stream = NULL;
@@ -417,7 +435,8 @@ esp_err_t player_play(const char *path, player_done_cb_t done, void *arg)
     }
     else
     {
-        ESP_LOGI(TAG, "Playing %s", path);
+        ESP_LOGI(TAG, "Playing %s; heap %u free, largest block %u before", path, heap_free,
+                 heap_block);
     }
     xSemaphoreGive(lock);
     return err;
