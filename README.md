@@ -18,7 +18,7 @@ No ESP-IDF needed.
 **esptool:** download `con-venience-<version>.bin` from the [releases](https://github.com/HuanYitiao/con-venience-ESP-IDF-firmware/releases) and write it from address 0. esptool comes with Python (`pip install esptool`) or as a [standalone program](https://github.com/espressif/esptool/releases).
 
 ```bash
-esptool --chip esp32c6 -p <port> write-flash 0x0 con-venience-v1.0.0.bin
+esptool --chip esp32c6 -p <port> write-flash 0x0 con-venience-v2.0.0.bin
 ```
 
 The port is the ESP32-C6's own USB (`Espressif USB JTAG`); the other one, a USB-UART bridge, does not get the chip into download mode on this board. On Windows it is a COM port and needs no driver. While the board is off its port is gone: press a button first. The profile and friends on the SD card are not touched; the battery gauge starts over.
@@ -27,41 +27,15 @@ Found a bug? [Open an issue](https://github.com/HuanYitiao/con-venience-ESP-IDF-
 
 ## Plan
 
-Releases are named after animals, in alphabetical order. Friends test on boards we built; a test build goes out every week between releases.
+Releases are named after animals, in alphabetical order.
 
 | Status | Version | Content |
 |---|---|---|
-| 🚧 | 1.0 Arctic Fox | First release: the migrated firmware, flashable by friends without ESP-IDF |
-| ⬜ | 1.1, 1.2, ... | Weekly test builds: firmware updates from the SD card, UI improvements |
-| ⬜ | 2.0 Bobcat | Release once updates from the SD card and the UI work are done |
+| ✅ | 1.0 Arctic Fox | First release: migrated firmware, flashable without ESP-IDF |
+| ✅ | 2.0 Bobcat | Songs on profiles, firmware updates from the phone |
+| ⬜ | 3.0 Cheetah | Revamped profile setup page, improvements before NordicFuzzCon |
 
-Status: ✅ done, 🚧 in progress, ⬜ not started.
-
-**1.0 Arctic Fox:**
-
-- Partition table with two OTA slots and app rollback in the bootloader. Both must be in place before the first board leaves: changing them later means erasing the whole flash, and the bootloader cannot be updated over OTA.
-- Version from the git tag, shown in the boot log and in the menu.
-- CI publishes the binaries to a GitHub release on a version tag.
-- Flashing guide: a web flasher (Chrome or Edge) and an esptool command line.
-- An issue template for bug reports: version, steps, serial log.
-
-**1.x test builds:**
-
-- **Firmware update from the SD card:** a new portal in Settings uploads the firmware image straight to the card. At boot the device finds it, checks it (project name, chip, a newer version), writes it to the other OTA slot with a progress page, and reboots into it. The new firmware marks itself valid once it is up; a firmware that does not start rolls back to the old one. Copying the image to the card on a PC works too. Not on a low battery.
-- **UI improvements**, from what the friends report.
-
-**Later:**
-
-- Self-test from the old `test_main.cpp`, behind `CONFIG_CONVENIENCE_SELFTEST`.
-- Signed firmware images, so a stranger who joins the portal cannot install their own.
-- Hardware checks not done yet:
-  - The `power_sleep` fallback paths: a button still held at sleep, and sleeping inside the U1 hold window.
-  - Power-off at about 6 s with the keep-alive disabled (the M1 control run).
-  - The battery level stepping down over a long run on cells.
-  - The hourly RTC wake that checks the battery and goes straight back to sleep.
-  - The shutdown current.
-  - The setup portal on iOS.
-- Next PCB: a bare ESP32-C6 module (check the flash size in [sdkconfig.defaults](sdkconfig.defaults) again), and pull-ups on the card side of the SD level shifter, without which some cards fail to write (see "SD pull-ups" in the [migration log](docs/migration.md#buses-and-peripherals)).
+See the [release notes](https://github.com/HuanYitiao/con-venience-ESP-IDF-firmware/releases) for what each version added.
 
 ## Hardware
 
@@ -93,18 +67,6 @@ Configuration changes go in [sdkconfig.defaults](sdkconfig.defaults).
 
 [tests/hw_tests](tests/hw_tests) holds one test per driver and for the contacts store. Set `HW_TEST` in [hw_tests.h](tests/hw_tests/include/hw_tests.h) to the test you want and flash; the board then runs only that test. Set it back to `HW_TEST_NONE` before committing.
 
-### Making a release
-
-Tag with the name as the message and push the tag:
-
-```bash
-git tag -a v1.0.0 -m "Arctic Fox"
-git push origin v1.0.0
-```
-
-CI builds it and makes a draft release with the merged image (`con-venience-<version>.bin`, written from address 0) and the ELF for decoding crash backtraces. A tag whose minor version is not 0 (a weekly test build) is marked as a pre-release. Publish the draft by hand after a look. The same build goes to the web flasher at once.
-
-The web flasher needs GitHub Pages set to "GitHub Actions" (Settings, Pages), and the `github-pages` environment must allow `v*` tags to deploy (Settings, Environments): by default it only allows the default branch.
 
 ## SD card
 
@@ -119,23 +81,7 @@ The card is FAT32. The firmware does not format it, and cards from the old firmw
 /web/jszip.min.js
 ```
 
-The `web` files are not in this repository yet; copy them from a card set up for the old firmware.
-
-## Using the device
-
-| Page | UP / DOWN | RIGHT | LEFT | PAIR |
-|---|---|---|---|---|
-| Home | | Menu | | Click: show a link's QR code. Hold: start pairing |
-| Menus and lists | Move | Open | Back | Hold: start pairing |
-| Friends list | Move | Open the card. Hold: delete | Back | Hold: start pairing |
-| Own profile | | Links | Back | Hold: start pairing |
-| Pairing wait | | | | Hold: cancel |
-| A friend's card | | | Back | Hold: back |
-
-- **First-time setup:** a card without an own profile (no name or no avatar) starts on the Wi-Fi setup page. Join the device's Wi-Fi with the QR code; the setup page opens on the phone. Make the profile there and upload it. The device can only leave this page once a profile is saved. If the phone does not join, remove the device's network from the phone: the password changes every time the portal starts.
-- **Pairing:** hold PAIR on both devices, then touch them together. The other wearer's card shows after about 6 s and is saved to the friends list.
-- **Settings:** Wi-Fi setup (change the profile, set the clock from the phone), the clock, auto sleep, and Reset Profile, which moves the profile and the friends to backup folders on the card and reboots.
-- **Power:** any button wakes the device. It powers off after 60 s without use, or 5 min on the Wi-Fi page. With auto sleep off, or on USB, it stays on. On a low battery it shows a warning and powers off until a button is pressed.
+The `web` folder is in [con-venience/SDCardStorage/web](https://github.com/HuanYitiao/con-venience/tree/main/SDCardStorage/web).
 
 ## Layout
 
