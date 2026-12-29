@@ -77,11 +77,9 @@ The card is FAT32. The firmware does not format it, and cards from the old firmw
 /self_profile/avatar.bin           own avatar, 128×128, 2 bits per pixel
 /friends_profiles/<uuid>/          one directory per friend, same files
 /friends_deleted/                  deleted friends, to restore by hand on a PC
-/web/profile-generator.html        setup page, served by the Wi-Fi portal
-/web/jszip.min.js
 ```
 
-The `web` folder is in [con-venience/SDCardStorage/web](https://github.com/HuanYitiao/con-venience/tree/main/SDCardStorage/web).
+The Wi-Fi portal pages (`profile-generator.html`, `jszip.min.js`, `lame.min.js`) are embedded in the firmware from the [`web/`](web/) folder and no longer need to be on the SD card.
 
 ## Layout
 
@@ -93,6 +91,7 @@ tests/hw_tests/  hardware tests, one at a time (HW_TEST)
 tools/           pcf2lvgl.py: bitmap fonts for LVGL
 docs/            migration log, datasheets
 flasher/         web flasher page, published by CI on a version tag
+web/             Wi-Fi portal pages, embedded in the firmware at build time
 ```
 
 The [migration log](docs/migration.md#directory-layout) has the full tree, and notes on each module under "Pitfalls".
