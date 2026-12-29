@@ -52,8 +52,8 @@
   .opt-btn:hover { border-color: var(--accent-dim); color: var(--accent); }
   .opt-btn.active { border-color: var(--accent-dim); color: var(--accent); background: rgba(200,240,80,0.08); }
 
-  .preview-grid { display: none; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 1rem; }
-  .preview-grid.visible { display: grid; }
+  .preview-grid { display: none; margin-top: 1rem; }
+  .preview-grid.visible { display: block; }
   .preview-box { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
   .preview-box-label { font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .preview-box canvas { display: block; width: 100%; image-rendering: pixelated; background: #000; }
@@ -106,7 +106,17 @@
   #song-title-row { display: none; margin-top: 12px; }
   #song-title-row.visible { display: grid; }
 
-  .btn-row { display: flex; gap: 10px; margin-top: 2rem; }
+  .btn-row { display: flex; gap: 10px; margin-top: 2rem; flex-wrap: wrap; }
+  @media (max-width: 480px) {
+    .btn-row { flex-direction: column; }
+    .btn-row button { width: 100%; padding: 14px 20px; font-size: 14px; }
+    .opt-btn { padding: 7px 14px; font-size: 12px; }
+    .field { grid-template-columns: 70px 1fr; }
+    .link-row { grid-template-columns: 100px 1fr 32px; }
+    .ctrl-row label { min-width: 50px; font-size: 10px; }
+    .audio-controls { gap: 8px; }
+    .audio-controls button { padding: 10px 14px; }
+  }
   button { font-family: var(--mono); font-size: 12px; letter-spacing: 0.05em; padding: 10px 20px; border-radius: 4px; cursor: pointer; transition: all 0.15s; border: 1px solid var(--border-hi); background: transparent; color: var(--text); }
   button:hover { border-color: var(--accent-dim); color: var(--accent); }
   button:active { transform: scale(0.98); }
@@ -136,11 +146,9 @@
       <div class="field"><label>from</label><input type="text" id="from" placeholder="Jönköping" maxlength="63"></div>
     </div>
     <div class="links-section">
-      <div class="links-header">
-        <span class="section-sublabel">links <span class="links-count" id="links-count">0 / 5</span></span>
-        <button class="invert-btn" id="btn-add-link">+ add link</button>
-      </div>
+      <div class="section-sublabel">links <span class="links-count" id="links-count">0 / 5</span></div>
       <div id="links-list"></div>
+      <button id="btn-add-link" style="margin-top:8px;background:rgba(200,240,80,0.12);border-color:var(--accent-dim);color:var(--accent)">+ add link</button>
     </div>
   </div>
 
@@ -154,7 +162,7 @@
     </div>
 
     <div id="crop-stage">
-      <div class="crop-hint">corner: resize · inside: move · outside: redraw</div>
+      <div class="crop-hint" id="crop-hint">corner: resize · inside: move · outside: redraw</div>
       <canvas id="crop-canvas"></canvas>
       <div class="crop-actions">
         <button id="btn-confirm-crop">confirm crop</button>
@@ -164,10 +172,6 @@
 
     <div class="preview-grid" id="preview-grid">
       <div class="preview-box">
-        <div class="preview-box-label">cropped</div>
-        <canvas id="canvas-orig"></canvas>
-      </div>
-      <div class="preview-box">
         <div class="preview-box-label">
           <span id="preview-label">output</span>
           <button class="invert-btn active" id="btn-invert">invert</button>
@@ -176,12 +180,6 @@
           <canvas id="canvas-dither" width="64" height="64"></canvas>
         </div>
         <div class="controls-panel">
-          <div class="ctrl-row">
-            <label>resolution</label>
-            <div class="option-row" style="margin:0">
-              <button class="opt-btn active" data-res="128">128×128</button>
-            </div>
-          </div>
           <div class="ctrl-row">
             <label>mode</label>
             <div class="option-row" style="margin:0" id="mode-btns">
@@ -193,12 +191,7 @@
             <label>algorithm</label>
             <div class="option-row" style="margin:0" id="algo-btns">
               <button class="opt-btn active" data-algo="fs">Floyd-Steinberg</button>
-              <button class="opt-btn" data-algo="atkinson">Atkinson</button>
               <button class="opt-btn" data-algo="bayer4">Bayer 4×4</button>
-              <button class="opt-btn" data-algo="bayer8">Bayer 8×8</button>
-              <button class="opt-btn" data-algo="halftone">Halftone</button>
-              <button class="opt-btn" data-algo="sobel">Sobel + FS</button>
-              <button class="opt-btn" data-algo="unsharp">Unsharp + Atkinson</button>
             </div>
           </div>
           <div class="ctrl-row">
@@ -207,14 +200,7 @@
             <span class="ctrl-val" id="contrast-val">1.0</span>
             <button class="invert-btn" id="btn-contrast-reset">reset</button>
           </div>
-          <div class="ctrl-row">
-            <label>OLED color</label>
-            <div class="option-row" style="margin:0">
-              <button class="opt-btn active" data-oled="white">white</button>
-              <button class="opt-btn" data-oled="green">green</button>
-              <button class="opt-btn" data-oled="amber">amber</button>
-            </div>
-          </div>
+
           <div class="mode-info" id="mode-info">512 bytes · 1-bit packed MSB · Floyd-Steinberg</div>
           <div class="loading-overlay" id="loading-overlay">processing…</div>
         </div>
@@ -264,6 +250,8 @@
   <div class="btn-row">
     <button class="primary" id="btn-generate" disabled>generate files</button>
     <button class="primary" id="btn-save-device" style="display:none">save to device ↑</button>
+    <button id="btn-import-zip">import zip</button>
+    <input type="file" id="import-zip-input" accept=".zip,application/zip" style="display:none">
     <button id="btn-recrop" style="display:none">re-crop</button>
   </div>
   <div class="status" id="status"></div>
@@ -279,6 +267,10 @@
      little memory for several downloads at once. -->
 <script>
 const $ = id => document.getElementById(id);
+
+// phone/tablet? (iPadOS reports itself as Macintosh, so also check touch points)
+const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+                  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 // A script next to this page, once; resolves when it ran.
 const loadedScripts = {};
@@ -296,6 +288,8 @@ function loadScript(src) {
 }
 
 // ── theme ─────────────────────────────────────────────
+if (IS_MOBILE && $('crop-hint')) $('crop-hint').textContent = 'corner: resize · inside: move · outside: redraw (use one finger)';
+
 $('theme-toggle').addEventListener('click', () => {
   const isDay = document.body.classList.toggle('day');
   $('theme-toggle').textContent = isDay ? '☾ night' : '☀ day';
@@ -315,7 +309,7 @@ let existingAvatarBin  = null; // raw avatar.bin bytes, reused verbatim unless a
 let existingAvatarRes  = 128;
 let existingAvatarMode = 0;    // 0 = 1bit, 1 = 4gray
 let currentAlgo = 'fs';   // 'fs' | 'atkinson' | 'bayer' etc
-let oledColor = 'white';  // 'white' | 'green' | 'amber'
+const oledColor = 'white';
 let lastCropCoords = null;
 
 // crop state
@@ -324,7 +318,7 @@ let dragMode = null;
 let dragStart = { x: 0, y: 0 };
 let cropAtDragStart = null;
 let bgBitmap = null;
-const HANDLE_R = 16;
+const HANDLE_R = IS_MOBILE ? 32 : 16;
 
 // ── links ─────────────────────────────────────────────
 const MAX_LINKS = 5;
@@ -595,9 +589,6 @@ $('btn-confirm-crop').addEventListener('click', () => {
   const ss=crop.size*(sourceImg.width/c.width);
   lastCropCoords = { sx, sy, ss };
 
-  const origC=$('canvas-orig'); origC.width=200; origC.height=200;
-  origC.getContext('2d').drawImage(sourceImg,sx,sy,ss,ss,0,0,200,200);
-
   grayBase = cropToGray(sourceImg, sx, sy, ss, 128);
   runProcess();
 
@@ -618,14 +609,6 @@ $('btn-recrop').addEventListener('click', () => {
 });
 
 // ── option buttons ────────────────────────────────────
-document.querySelectorAll('[data-res]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-res]').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    currentRes = parseInt(btn.dataset.res);
-    if (grayBase) runProcess();
-  });
-});
 
 document.querySelectorAll('[data-mode]').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -670,14 +653,6 @@ $('btn-invert').addEventListener('click', () => {
   }
 });
 
-document.querySelectorAll('[data-oled]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-oled]').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    oledColor = btn.dataset.oled;
-    if (processedData) renderPreview(processedData);
-  });
-});
 
 // ── image processing ──────────────────────────────────
 function cropToGray(img, sx, sy, ss, size) {
@@ -1188,7 +1163,7 @@ function nearHandle(x) {
   const sx = timeToX(clipStart), ex = timeToX(clipEnd);
   const canvas = $('waveform-canvas');
   const rect = canvas.getBoundingClientRect();
-  const hitR = 12 * (canvas.width / rect.width); // 12 CSS px in canvas px
+  const hitR = (IS_MOBILE ? 24 : 12) * (canvas.width / rect.width); // CSS px → canvas px
   if (Math.abs(x - sx) <= hitR) return 'start';
   if (Math.abs(x - ex) <= hitR) return 'end';
   if (x > sx + hitR && x < ex - hitR) return 'region';
@@ -1431,15 +1406,12 @@ function setStatus(msg,cls) {
 // not opened as a local file://. Host-agnostic so a different AP IP still works.
 const DEVICE_MODE = location.protocol === 'http:' || location.protocol === 'https:';
 
-// phone/tablet? (iPadOS reports itself as Macintosh, so also check touch points)
-const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-                  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-
 // local zip download only makes no sense on a phone joined to the device AP
 // (captive-portal webviews can't download; the phone just saves to the device).
 // PC on the AP, or the page opened as a local file, keeps local save.
 const LOCAL_SAVE_ENABLED = !(DEVICE_MODE && IS_MOBILE);
 if (!LOCAL_SAVE_ENABLED) $('btn-generate').style.display = 'none';
+if (IS_MOBILE) $('btn-import-zip').style.display = 'none';
 
 // build the profile.json string + avatar.bin bytes both save paths share; null on bad input
 function buildProfileParts() {
@@ -1502,14 +1474,16 @@ $('btn-generate').addEventListener('click', async () => {
     };
     save(p.json, 'profile.json', 'application/json');
     setTimeout(() => save(p.bin, 'avatar.bin', 'application/octet-stream'), 300);
-    if (audioBuffer) setTimeout(() => save(new Blob([audioMp3Blob], { type: 'audio/mpeg' }), 'song.mp3'), 600);
-    setStatus(`↓ profile.json + avatar.bin${audioBuffer ? ' + song.mp3' : ''} (JSZip missing, saved separately)`, 'ok');
+    const songToSave = audioBuffer ? audioMp3Blob : (importedSongBytes && songOnDevice === 'current' ? importedSongBytes : null);
+    if (songToSave) setTimeout(() => save(new Blob([songToSave], { type: 'audio/mpeg' }), 'song.mp3'), 600);
+    setStatus(`↓ profile.json + avatar.bin${songToSave ? ' + song.mp3' : ''} (JSZip missing, saved separately)`, 'ok');
     return;
   }
   const zip = new JSZip();
   zip.file('profile.json', p.json);
   zip.file('avatar.bin', p.bin);
   if (audioBuffer) zip.file('song.mp3', audioMp3Blob);
+  else if (importedSongBytes && songOnDevice === 'current') zip.file('song.mp3', importedSongBytes);
   const blob = await zip.generateAsync({ type: 'blob' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = 'self_profile.zip'; a.click();
@@ -1548,7 +1522,6 @@ function drawExistingAvatar(bin, size, modeNum) {
   };
 
   paint('canvas-dither');
-  paint('canvas-orig');
   $('preview-label').textContent = `${size}×${size} · ${modeNum === 1 ? '4-level gray' : '1-bit'} · current`;
   $('preview-grid').classList.add('visible');
   // no source image behind a loaded avatar -> hide the controls that need one
@@ -1669,6 +1642,78 @@ function sendSong(mp3) {
     xhr.send(new Blob([mp3], { type: 'audio/mpeg' }));
   });
 }
+
+// ── import zip (PC edit-in-place) ─────────────────────
+$('btn-import-zip').addEventListener('click', () => $('import-zip-input').click());
+$('import-zip-input').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) importZip(f);
+  e.target.value = '';
+});
+
+async function importZip(file) {
+  setStatus('reading zip…', '');
+  try {
+    await loadScript('jszip.min.js');
+    if (typeof JSZip === 'undefined') { setStatus('jszip.min.js not found next to this page', 'err'); return; }
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+
+    // ── profile.json ──
+    const pf = zip.file('profile.json');
+    if (!pf) { setStatus('no profile.json found in zip', 'err'); return; }
+    const p = JSON.parse(await pf.async('string'));
+
+    $('name').value    = p.name    || '';
+    $('species').value = p.species || '';
+    $('from').value    = p.from    || '';
+    $('links-list').innerHTML = '';
+    (p.links || []).forEach(l => {
+      if (typeof l === 'string') { addLink('other', l); return; }
+      if (l.platform) { addLink(l.platform, l.url || ''); return; }
+      const tag = (l.tag || '').toLowerCase();
+      const m = PLATFORMS.find(x => x.id === tag || x.label.toLowerCase() === tag);
+      addLink(m ? m.id : 'other', l.url || '');
+    });
+
+    // ── avatar.bin ──
+    const af = zip.file('avatar.bin');
+    if (af) {
+      existingAvatarRes  = p.avatar_res  || 128;
+      existingAvatarMode = p.avatar_mode || 0;
+      existingAvatarBin  = new Uint8Array(await af.async('arraybuffer'));
+      sourceImg = null; processedData = null; grayBase = null;
+      $('crop-stage').classList.remove('visible');
+      $('btn-recrop').style.display = 'none';
+      drawExistingAvatar(existingAvatarBin, existingAvatarRes, existingAvatarMode);
+      $('btn-generate').disabled = false;
+    }
+
+    // ── song.mp3 ── record metadata only; bytes stay in the zip in memory
+    const sf = zip.file('song.mp3');
+    if (sf && p.song) {
+      const mp3Bytes = await sf.async('uint8array');
+      importedSongBytes = mp3Bytes;
+      existingSong = {
+        title:    p.song.title    || '',
+        duration: p.song.duration || 0,
+        size:     mp3Bytes.length,
+      };
+      songOnDevice = 'current';
+      $('song-title').value = existingSong.title;
+    } else {
+      importedSongBytes = null;
+      existingSong = null;
+      songOnDevice = 'none';
+    }
+    updateSongUi();
+    setStatus('zip imported — edit and generate', 'ok');
+  } catch (e) {
+    setStatus('import failed: ' + e.message, 'err');
+  }
+}
+
+// imported song bytes held in memory so generate can re-pack them into the new zip
+let importedSongBytes = null;
 
 updateSongUi();
 if (DEVICE_MODE) loadExistingProfile();
