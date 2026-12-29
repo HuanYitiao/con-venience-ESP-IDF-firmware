@@ -21,9 +21,13 @@
 
 static const char *TAG = "portal";
 
-#define WEB_PAGE SDCARD_MOUNT_POINT "/web/profile-generator.html"
-#define WEB_JSZIP SDCARD_MOUNT_POINT "/web/jszip.min.js"
-#define WEB_LAME SDCARD_MOUNT_POINT "/web/lame.min.js"  // the page's MP3 encoder
+// Web files embedded in flash via target_add_binary_data.
+extern const uint8_t web_profile_generator_html_start[] asm("_binary_profile_generator_html_start");
+extern const uint8_t web_profile_generator_html_end[]   asm("_binary_profile_generator_html_end");
+extern const uint8_t web_jszip_min_js_start[] asm("_binary_jszip_min_js_start");
+extern const uint8_t web_jszip_min_js_end[]   asm("_binary_jszip_min_js_end");
+extern const uint8_t web_lame_min_js_start[] asm("_binary_lame_min_js_start");
+extern const uint8_t web_lame_min_js_end[]   asm("_binary_lame_min_js_end");
 // The whole upload is held in RAM: profile.json (at most 2 KB, as contacts
 // takes it), a 128 px avatar (4 KB) and the multipart framing.
 #define UPLOAD_MAX 8192
@@ -79,19 +83,31 @@ static esp_err_t send_file(httpd_req_t *req, const char *path, const char *type)
     return err;
 }
 
+static esp_err_t send_flash(httpd_req_t *req, const uint8_t *start, const uint8_t *end,
+                            const char *type)
+{
+    wifi_ap_touch();
+    httpd_resp_set_type(req, type);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, (const char *)start, end - start);
+}
+
 static esp_err_t get_profile_page(httpd_req_t *req)
 {
-    return send_file(req, WEB_PAGE, "text/html");
+    return send_flash(req, web_profile_generator_html_start, web_profile_generator_html_end,
+                      "text/html");
 }
 
 static esp_err_t get_jszip(httpd_req_t *req)
 {
-    return send_file(req, WEB_JSZIP, "application/javascript");
+    return send_flash(req, web_jszip_min_js_start, web_jszip_min_js_end,
+                      "application/javascript");
 }
 
 static esp_err_t get_lame(httpd_req_t *req)
 {
-    return send_file(req, WEB_LAME, "application/javascript");
+    return send_flash(req, web_lame_min_js_start, web_lame_min_js_end,
+                      "application/javascript");
 }
 
 static esp_err_t get_profile_json(httpd_req_t *req)
