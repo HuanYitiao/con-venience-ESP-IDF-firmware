@@ -1,6 +1,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "bad_apple.h"
 #include "battery.h"
 #include "board_i2c.h"
 #include "board_spi.h"
@@ -283,6 +284,21 @@ void app_main(void)
     if (display_ok)
     {
         startup_beep();  // needs +3.3V_PERIPH, which the display start switched on
+
+        if (bad_apple_triggered())
+        {
+            ESP_LOGI(TAG, "Bad Apple triggered");
+            storage_start();
+            if (sdcard_is_mounted())
+            {
+                bad_apple_play();
+                sdcard_unmount();
+            }
+            st75256_sleep();
+            power_periph_off();
+            power_sleep(0);
+            // power_sleep does not return; falls through to restart only on error.
+        }
     }
 
 #if HW_TEST != HW_TEST_NONE
