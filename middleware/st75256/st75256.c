@@ -95,11 +95,10 @@ static st75256_tuning_t tuning = {
     // per the datasheet (9.2.5) that is LF = 16: inversion every 17 lines.
     .n_line = 17,
     .frame_rate = ST75256_FRAME_RATE_DEFAULT,
-    // Tuned on the panel with HW_TEST_DISPLAY_TUNE (2026-11-18) for four
-    // evenly spaced levels. The old firmware sent a 01..1F ramp, which gave
-    // each level several values where the datasheet wants one.
-    .gray_light = 0x08,
-    .gray_dark = 0x0B,  // 10
+    // Tuned on the panel with HW_TEST_DISPLAY_TUNE (2026-12-30) using a real
+    // photo for perceptually even gray levels.
+    .gray_light = 0x0A,
+    .gray_dark = 0x0E,
 };
 
 static esp_lcd_panel_io_handle_t io;
